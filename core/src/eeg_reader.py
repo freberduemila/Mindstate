@@ -18,23 +18,40 @@ scale = jl.load("scaler.pkl")
 test_values = jl.load("test_values.pkl")
 test_labels = jl.load("test_labels.pkl")
 
-pos = test_values[test_labels==0].iloc[:40]
-neg = test_values[test_labels==1].iloc[:40]
-neu = test_values[test_labels==2].iloc[:40]
+pos_all = test_values[test_labels == 0]
+neg_all = test_values[test_labels == 1]
+neu_all = test_values[test_labels == 2]
 
-values = pd.concat([pos,neg,neu])
+blocks = []
+for i in range(3):
+    start = i * 40
+    end = (i + 1) * 40
+    pos = pos_all.iloc[start:end]
+    neg = neg_all.iloc[start:end]
+    neu = neu_all.iloc[start:end]
+    blocks.extend([pos, neg, neu])
+
+values = pd.concat(blocks)
+print(len(values))
 
 avg = np.array([0.3,0.3,0.4])
-a= 0.1
+a= 0.25
 
 for element in range(len(values)):
     row = values.iloc[element:element+1]
     scaled = scale.transform(row)
     result = mod.predict_proba(scaled)[0]
+    res = np.argmax(result);
+    if res == 0: 
+        res = 'POSITIVE' 
+    elif res == 1: 
+        res = 'NEGATIVE'
+    else: res = 'NEUTRAL'
     avg = avg*(1-a) + result*a
     print(avg)
-    client.send_message("/eeg/state", avg.tolist()) 
-    client_2.send_message("/eeg/state", avg.tolist()) 
+    client.send_message("/eeg/state", avg.tolist())
+    client_2.send_message("/eeg/state", avg.tolist())
+    client_2.send_message("/eeg/label", res)
     time.sleep(0.25)
 
 
