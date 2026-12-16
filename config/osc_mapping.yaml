@@ -1,0 +1,32 @@
+targets:
+  juce_host:
+    ip: "127.0.0.1"
+    port: 9000
+    enabled: true
+  supercollider_legacy:
+    ip: "127.0.0.1"
+    port: 57120
+    enabled: true
+  processing_visual:
+    ip: "127.0.0.1"
+    port: 12000
+    enabled: true
+
+smoothing:
+  ema_alpha_fast: 0.25   # For DSP bands (10 Hz)
+  ema_alpha_slow: 0.15   # For REVE states (4 Hz)
+
+addresses:
+  quality: "/eeg/status/quality"
+  delta:   "/eeg/bands/delta"
+  theta:   "/eeg/bands/theta"
+  alpha:   "/eeg/bands/alpha"
+  beta:    "/eeg/bands/beta"
+  gamma:   "/eeg/bands/gamma"
+  faa:     "/eeg/indices/faa"
+  tbr:     "/eeg/indices/tbr"
+  focus:   "/eeg/states/focus"
+  arousal: "/eeg/states/arousal"
+  valence: "/eeg/states/valence"
+  legacy_state: "/eeg/state"
+  legacy_label: "/eeg/label"
