@@ -1,0 +1,364 @@
+{
+ "happy": [
+  {
+   "mood": "happy",
+   "tempo": 118,
+   "key": "C major",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "piano",
+    "vibraphone",
+    "electric-bass",
+    "steel-string-guitar"
+   ],
+   "score": 2.58,
+   "seconds": 8.1,
+   "file": "/content/drive/MyDrive/mood_bank/happy_0.mid"
+  },
+  {
+   "mood": "happy",
+   "tempo": 128,
+   "key": "C major",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "piano",
+    "vibraphone",
+    "electric-bass",
+    "steel-string-guitar"
+   ],
+   "score": 2.42,
+   "seconds": 7.5,
+   "file": "/content/drive/MyDrive/mood_bank/happy_1.mid"
+  },
+  {
+   "mood": "happy",
+   "tempo": 121,
+   "key": "D major",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "piano",
+    "vibraphone",
+    "electric-bass",
+    "steel-string-guitar"
+   ],
+   "score": 2.54,
+   "seconds": 7.9,
+   "file": "/content/drive/MyDrive/mood_bank/happy_2.mid"
+  }
+ ],
+ "sad": [
+  {
+   "mood": "sad",
+   "tempo": 61,
+   "key": "E minor",
+   "mode_matched": true,
+   "candidates": 8,
+   "bars": 4,
+   "instruments": [
+    "piano",
+    "cello",
+    "strings"
+   ],
+   "score": 2.28,
+   "seconds": 15.7,
+   "file": "/content/drive/MyDrive/mood_bank/sad_0.mid"
+  },
+  {
+   "mood": "sad",
+   "tempo": 74,
+   "key": "D minor",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "piano",
+    "cello",
+    "strings"
+   ],
+   "score": 2.31,
+   "seconds": 13.0,
+   "file": "/content/drive/MyDrive/mood_bank/sad_1.mid"
+  },
+  {
+   "mood": "sad",
+   "tempo": 61,
+   "key": "A minor",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "piano",
+    "cello",
+    "strings"
+   ],
+   "score": 2.49,
+   "seconds": 15.7,
+   "file": "/content/drive/MyDrive/mood_bank/sad_2.mid"
+  }
+ ],
+ "angry": [
+  {
+   "mood": "angry",
+   "tempo": 160,
+   "key": "F# major",
+   "mode_matched": false,
+   "candidates": 12,
+   "bars": 1,
+   "instruments": [
+    "electric-guitar",
+    "electric-bass",
+    "organ"
+   ],
+   "score": 0.54,
+   "seconds": 1.5,
+   "file": "/content/drive/MyDrive/mood_bank/angry_0.mid"
+  },
+  {
+   "mood": "angry",
+   "tempo": 156,
+   "key": "A minor",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "electric-guitar",
+    "electric-bass",
+    "organ"
+   ],
+   "score": 2.47,
+   "seconds": 6.2,
+   "file": "/content/drive/MyDrive/mood_bank/angry_1.mid"
+  },
+  {
+   "mood": "angry",
+   "tempo": 168,
+   "key": "E minor",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "electric-guitar",
+    "electric-bass",
+    "organ"
+   ],
+   "score": 2.47,
+   "seconds": 5.7,
+   "file": "/content/drive/MyDrive/mood_bank/angry_2.mid"
+  }
+ ],
+ "fear": [
+  {
+   "mood": "fear",
+   "tempo": 92,
+   "key": "C# minor",
+   "mode_matched": true,
+   "candidates": 8,
+   "bars": 4,
+   "instruments": [
+    "strings",
+    "violin",
+    "contrabass",
+    "pad"
+   ],
+   "score": 2.24,
+   "seconds": 10.4,
+   "file": "/content/drive/MyDrive/mood_bank/fear_0.mid"
+  },
+  {
+   "mood": "fear",
+   "tempo": 85,
+   "key": "C# minor",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "strings",
+    "violin",
+    "contrabass",
+    "pad"
+   ],
+   "score": 2.2,
+   "seconds": 11.3,
+   "file": "/content/drive/MyDrive/mood_bank/fear_1.mid"
+  },
+  {
+   "mood": "fear",
+   "tempo": 80,
+   "key": "C minor",
+   "mode_matched": true,
+   "candidates": 12,
+   "bars": 2,
+   "instruments": [
+    "strings",
+    "violin",
+    "contrabass",
+    "pad"
+   ],
+   "score": 2.49,
+   "seconds": 6.0,
+   "file": "/content/drive/MyDrive/mood_bank/fear_2.mid"
+  }
+ ],
+ "neutral": [
+  {
+   "mood": "neutral",
+   "tempo": 108,
+   "key": "D major",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "piano",
+    "electric-piano",
+    "electric-bass"
+   ],
+   "score": 2.61,
+   "seconds": 8.9,
+   "file": "/content/drive/MyDrive/mood_bank/neutral_0.mid"
+  },
+  {
+   "mood": "neutral",
+   "tempo": 102,
+   "key": "D major",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "piano",
+    "electric-piano",
+    "electric-bass"
+   ],
+   "score": 2.58,
+   "seconds": 9.4,
+   "file": "/content/drive/MyDrive/mood_bank/neutral_1.mid"
+  },
+  {
+   "mood": "neutral",
+   "tempo": 100,
+   "key": "C minor",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "piano",
+    "electric-piano",
+    "electric-bass"
+   ],
+   "score": 2.56,
+   "seconds": 9.6,
+   "file": "/content/drive/MyDrive/mood_bank/neutral_2.mid"
+  }
+ ],
+ "disgust": [
+  {
+   "mood": "disgust",
+   "tempo": 81,
+   "key": "F# minor",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 1,
+   "instruments": [
+    "tenor-saxophone",
+    "synth-bass",
+    "clavinet",
+    "synth-brasses"
+   ],
+   "score": 2.66,
+   "seconds": 3.0,
+   "file": "/content/drive/MyDrive/mood_bank/disgust_0.mid"
+  },
+  {
+   "mood": "disgust",
+   "tempo": 87,
+   "key": "C# minor",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "tenor-saxophone",
+    "synth-bass",
+    "clavinet",
+    "synth-brasses"
+   ],
+   "score": 2.01,
+   "seconds": 11.0,
+   "file": "/content/drive/MyDrive/mood_bank/disgust_1.mid"
+  },
+  {
+   "mood": "disgust",
+   "tempo": 86,
+   "key": "C# minor",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "tenor-saxophone",
+    "synth-bass",
+    "clavinet",
+    "synth-brasses"
+   ],
+   "score": 2.3,
+   "seconds": 11.2,
+   "file": "/content/drive/MyDrive/mood_bank/disgust_2.mid"
+  }
+ ],
+ "surprise": [
+  {
+   "mood": "surprise",
+   "tempo": 133,
+   "key": "C major",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "flute",
+    "xylophone",
+    "piano",
+    "strings"
+   ],
+   "score": 2.48,
+   "seconds": 7.2,
+   "file": "/content/drive/MyDrive/mood_bank/surprise_0.mid"
+  },
+  {
+   "mood": "surprise",
+   "tempo": 140,
+   "key": "C major",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "flute",
+    "xylophone",
+    "piano",
+    "strings"
+   ],
+   "score": 2.67,
+   "seconds": 6.9,
+   "file": "/content/drive/MyDrive/mood_bank/surprise_1.mid"
+  },
+  {
+   "mood": "surprise",
+   "tempo": 138,
+   "key": "C major",
+   "mode_matched": true,
+   "candidates": 4,
+   "bars": 4,
+   "instruments": [
+    "flute",
+    "xylophone",
+    "piano",
+    "strings"
+   ],
+   "score": 2.29,
+   "seconds": 7.0,
+   "file": "/content/drive/MyDrive/mood_bank/surprise_2.mid"
+  }
+ ]
+}
