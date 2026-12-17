@@ -23,6 +23,7 @@ Avvio:
 """
 
 import argparse
+import math
 import random
 import threading
 import time
@@ -163,10 +164,38 @@ def pick_preferred_midi_port(outputs: list[str]) -> str | None:
     return outputs[0] if outputs else None
 
 
-class MIDIStreamerThread:
-    """Riproduce il file MIDI del mood attivo inviando note reali sulla porta MIDI selezionata."""
+def s_curve(p: float) -> float:
+    """Cosine ease-in-out S-curve mapping p in [0, 1] -> [0, 1] with zero start/end slope."""
+    p = max(0.0, min(1.0, float(p)))
+    return 0.5 * (1.0 - math.cos(math.pi * p))
 
-    def __init__(self, midi_dir: Path, sc_ip: str = "127.0.0.1", sc_port: int = 57120, on_status=None):
+
+OSC_NUMERIC_FIELDS = (
+    ("delta", "/eeg/bands/delta"),
+    ("theta", "/eeg/bands/theta"),
+    ("alpha", "/eeg/bands/alpha"),
+    ("beta", "/eeg/bands/beta"),
+    ("gamma", "/eeg/bands/gamma"),
+    ("faa", "/eeg/indices/faa"),
+    ("tbr", "/eeg/indices/tbr"),
+    ("focus", "/eeg/states/focus"),
+    ("valence", "/eeg/states/valence"),
+    ("arousal", "/eeg/states/arousal"),
+)
+
+
+class MIDIStreamerThread:
+    """Riproduce il file MIDI del mood attivo con transizioni fluide (fade-out -> reverb bridge -> fade-in)
+    e morphing S-curve opzionale dei parametri OSC statici."""
+
+    def __init__(
+        self,
+        midi_dir: Path,
+        sc_ip: str = "127.0.0.1",
+        sc_port: int = 57120,
+        transition_sec: float = 3.0,
+        on_status=None,
+    ):
         self.midi_dir = midi_dir
         self.osc = SimpleUDPClient(sc_ip, sc_port)
         self.on_status = on_status
@@ -176,6 +205,7 @@ class MIDIStreamerThread:
         self._port_name: str | None = None
         self._active_notes: set[tuple[int, int]] = set()
         self._send_static_eeg: bool = True
+        self._transition_sec: float = max(0.0, float(transition_sec))
 
         self._desired_mood: str | None = None
         self._playing: bool = False
@@ -183,12 +213,29 @@ class MIDIStreamerThread:
         self._shutdown = threading.Event()
         self._cache: dict[str, tuple[Path, list[tuple[float, int, int, int, int]], float]] = {}
 
+        # Smooth S-curve OSC morph state (used only when _send_static_eeg is enabled)
+        self._osc_current: dict[str, float] | None = None
+        self._osc_start: dict[str, float] | None = None
+        self._osc_target: dict[str, float] | None = None
+        self._osc_target_label: str = "NEU"
+        self._osc_morph_t0: float = 0.0
+        self._osc_morph_dur: float = 0.0
+        self._osc_morph_active: bool = False
+
         self._thread = threading.Thread(target=self._run, daemon=True)
+        self._osc_thread = threading.Thread(target=self._osc_morph_loop, daemon=True)
         self._thread.start()
+        self._osc_thread.start()
 
     def set_send_static_eeg(self, enabled: bool) -> None:
         with self._lock:
             self._send_static_eeg = enabled
+            if not enabled:
+                self._osc_morph_active = False
+
+    def set_transition_sec(self, sec: float) -> None:
+        with self._lock:
+            self._transition_sec = max(0.0, float(sec))
 
     def open_midi_port(self, port_name: str) -> None:
         with self._lock:
@@ -212,6 +259,7 @@ class MIDIStreamerThread:
         with self._lock:
             self._playing = False
             self._desired_mood = None
+            self._osc_morph_active = False
             self._all_notes_off_locked()
         self._wake.set()
 
@@ -219,6 +267,7 @@ class MIDIStreamerThread:
         self._shutdown.set()
         self._wake.set()
         self._thread.join(timeout=2.0)
+        self._osc_thread.join(timeout=1.0)
         with self._lock:
             self._all_notes_off_locked()
             if self._midi_out is not None:
@@ -228,19 +277,88 @@ class MIDIStreamerThread:
                     pass
                 self._midi_out = None
 
-    def _send_static_mood_osc(self, mood: StaticMood) -> None:
+    @staticmethod
+    def _mood_to_osc_dict(mood: StaticMood) -> dict[str, float]:
+        return {field: float(getattr(mood, field)) for field, _ in OSC_NUMERIC_FIELDS}
+
+    def _emit_osc_dict(self, vals: dict[str, float], label: str | None = None) -> None:
         self.osc.send_message("/eeg/status/quality", 1.0)
-        self.osc.send_message("/eeg/bands/delta", mood.delta)
-        self.osc.send_message("/eeg/bands/theta", mood.theta)
-        self.osc.send_message("/eeg/bands/alpha", mood.alpha)
-        self.osc.send_message("/eeg/bands/beta", mood.beta)
-        self.osc.send_message("/eeg/bands/gamma", mood.gamma)
-        self.osc.send_message("/eeg/indices/faa", mood.faa)
-        self.osc.send_message("/eeg/indices/tbr", mood.tbr)
-        self.osc.send_message("/eeg/states/focus", mood.focus)
-        self.osc.send_message("/eeg/states/valence", mood.valence)
-        self.osc.send_message("/eeg/states/arousal", mood.arousal)
-        self.osc.send_message("/eeg/label", mood.label)
+        for field, addr in OSC_NUMERIC_FIELDS:
+            self.osc.send_message(addr, float(vals[field]))
+        if label is not None:
+            self.osc.send_message("/eeg/label", label)
+
+    def _start_osc_morph_locked(self, mood: StaticMood, dur_sec: float) -> None:
+        if not self._send_static_eeg:
+            return
+        target = self._mood_to_osc_dict(mood)
+        if self._osc_current is None or dur_sec <= 0.05:
+            self._osc_current = dict(target)
+            self._osc_morph_active = False
+            self._emit_osc_dict(target, label=mood.label)
+            return
+        self._osc_start = dict(self._osc_current)
+        self._osc_target = target
+        self._osc_target_label = mood.label
+        self._osc_morph_t0 = time.perf_counter()
+        self._osc_morph_dur = dur_sec
+        self._osc_morph_active = True
+
+    def _osc_morph_loop(self) -> None:
+        """Interpolates static mood OSC parameters at 20 Hz with an S-curve when enabled."""
+        while not self._shutdown.is_set():
+            vals_to_send = None
+            label_to_send = None
+            with self._lock:
+                if (
+                    self._send_static_eeg
+                    and self._osc_morph_active
+                    and self._osc_start is not None
+                    and self._osc_target is not None
+                ):
+                    elapsed = time.perf_counter() - self._osc_morph_t0
+                    p = min(1.0, elapsed / max(0.05, self._osc_morph_dur))
+                    w = s_curve(p)
+                    interp = {
+                        field: self._osc_start[field] + (self._osc_target[field] - self._osc_start[field]) * w
+                        for field, _ in OSC_NUMERIC_FIELDS
+                    }
+                    self._osc_current = interp
+                    vals_to_send = interp
+                    if p >= 0.5:
+                        label_to_send = self._osc_target_label
+                    if p >= 1.0:
+                        self._osc_morph_active = False
+
+            if vals_to_send is not None:
+                try:
+                    self._emit_osc_dict(vals_to_send, label=label_to_send)
+                except Exception:
+                    pass
+            time.sleep(0.05)
+
+    def _release_notes_gracefully(self, staggered: bool = True) -> None:
+        """Releases lead/bass first, then sustained pad chords so they dissolve into reverb."""
+        with self._lock:
+            if self._midi_out is None:
+                self._active_notes.clear()
+                return
+            if not staggered:
+                self._all_notes_off_locked()
+                return
+            non_pad = [(c, p) for (c, p) in list(self._active_notes) if c != 1]
+            for chan, pitch in non_pad:
+                try:
+                    self._midi_out.send(mido.Message("note_off", channel=chan, note=pitch, velocity=0))
+                except Exception:
+                    pass
+                self._active_notes.discard((chan, pitch))
+
+        if not self._shutdown.is_set():
+            time.sleep(0.12)
+
+        with self._lock:
+            self._all_notes_off_locked()
 
     def _all_notes_off_locked(self) -> None:
         if self._midi_out is not None:
@@ -263,13 +381,17 @@ class MIDIStreamerThread:
             self.on_status(mood, filename, notes_sent, text)
 
     def _run(self) -> None:
+        pending_fade_in_sec = 0.0
+
         while not self._shutdown.is_set():
             with self._lock:
                 playing = self._playing
                 mood_name = self._desired_mood
                 has_port = self._midi_out is not None
+                trans_sec = self._transition_sec
 
             if not playing or not mood_name:
+                pending_fade_in_sec = 0.0
                 self._wake.clear()
                 self._wake.wait(timeout=0.2)
                 continue
@@ -293,41 +415,122 @@ class MIDIStreamerThread:
             mood = STATIC_MOODS[mood_name]
             with self._lock:
                 self._all_notes_off_locked()
-                if self._send_static_eeg:
-                    self._send_static_mood_osc(mood)
+                # If no transition already started OSC morphing, set/morph to this mood now
+                if self._send_static_eeg and not self._osc_morph_active:
+                    self._start_osc_morph_locked(mood, dur_sec=pending_fade_in_sec if pending_fade_in_sec > 0 else 0.0)
+
+            fade_in_dur = pending_fade_in_sec
+            fade_in_start = time.perf_counter()
+            pending_fade_in_sec = 0.0
+
+            fade_out_start: float | None = None
+            fade_out_dur: float = 0.0
+            bridge_sec: float = 0.0
+            next_fade_in: float = 0.0
 
             notes_sent = 0
-            self._notify(mood_name, midi_path.name, notes_sent, f"MIDI attivo ({file_dur:.1f}s)")
+            status_tag = f"Fade-in ({fade_in_dur:.1f}s)..." if fade_in_dur > 0.05 else f"MIDI attivo ({file_dur:.1f}s)"
+            self._notify(mood_name, midi_path.name, notes_sent, status_tag)
 
             while not self._shutdown.is_set():
                 with self._lock:
-                    if not self._playing or self._desired_mood != mood_name or self._midi_out is None:
+                    if not self._playing or self._midi_out is None:
                         break
+                    if self._desired_mood != mood_name and fade_out_start is None:
+                        trans_sec = self._transition_sec
+                        if trans_sec <= 0.05:
+                            break
+                        fade_out_start = time.perf_counter()
+                        fade_out_dur = trans_sec * 0.45
+                        bridge_sec = min(0.55, trans_sec * 0.15)
+                        next_fade_in = trans_sec * 0.40
+                        if self._desired_mood in STATIC_MOODS:
+                            self._start_osc_morph_locked(STATIC_MOODS[self._desired_mood], dur_sec=trans_sec)
 
                 loop_start = time.perf_counter()
-                interrupted = False
+                hard_stop = False
+                fade_done = False
 
                 for ev_time, is_on, chan, pitch, vel in events:
                     target_t = loop_start + ev_time
                     while True:
-                        if self._shutdown.is_set() or self._wake.is_set():
-                            interrupted = True
+                        if self._shutdown.is_set():
+                            hard_stop = True
                             break
+
+                        with self._lock:
+                            still_playing = self._playing and self._midi_out is not None
+                            desired = self._desired_mood
+                            trans_sec = self._transition_sec
+
+                        if not still_playing:
+                            hard_stop = True
+                            break
+
+                        # Start smooth fade-out if a new mood was requested
+                        if desired != mood_name and fade_out_start is None:
+                            self._wake.clear()
+                            if trans_sec <= 0.05:
+                                hard_stop = True
+                                break
+                            fade_out_start = time.perf_counter()
+                            fade_out_dur = trans_sec * 0.45
+                            bridge_sec = min(0.55, trans_sec * 0.15)
+                            next_fade_in = trans_sec * 0.40
+                            with self._lock:
+                                if desired in STATIC_MOODS:
+                                    self._start_osc_morph_locked(STATIC_MOODS[desired], dur_sec=trans_sec)
+                            self._notify(
+                                mood_name,
+                                midi_path.name,
+                                notes_sent,
+                                f"Transizione fluida -> {(desired or '').upper()} ({trans_sec:.1f}s)...",
+                            )
+                        elif desired != mood_name and self._wake.is_set():
+                            # User switched target again during fade-out: retarget OSC smoothly
+                            self._wake.clear()
+                            with self._lock:
+                                if desired in STATIC_MOODS:
+                                    self._start_osc_morph_locked(STATIC_MOODS[desired], dur_sec=max(0.5, trans_sec))
+
+                        if fade_out_start is not None:
+                            if (time.perf_counter() - fade_out_start) >= fade_out_dur:
+                                fade_done = True
+                                break
+
                         rem = target_t - time.perf_counter()
                         if rem <= 0:
                             break
+                        if fade_out_start is not None:
+                            rem = min(rem, max(0.005, (fade_out_start + fade_out_dur) - time.perf_counter()))
                         self._wake.wait(timeout=min(rem, 0.02))
 
-                    if interrupted:
+                    if hard_stop or fade_done:
                         break
 
+                    # Compute smooth S-curve velocity gain for fade-in / fade-out
+                    now = time.perf_counter()
+                    vel_gain = 1.0
+                    drop_perc = False
+                    if fade_out_start is not None:
+                        p_out = min(1.0, (now - fade_out_start) / max(0.05, fade_out_dur))
+                        vel_gain *= max(0.08, 1.0 - s_curve(p_out))
+                        if p_out > 0.60:
+                            drop_perc = True
+                    elif fade_in_dur > 0.05:
+                        p_in = min(1.0, (now - fade_in_start) / fade_in_dur)
+                        vel_gain *= 0.18 + 0.82 * s_curve(p_in)
+
                     with self._lock:
-                        if not self._playing or self._desired_mood != mood_name or self._midi_out is None:
-                            interrupted = True
+                        if not self._playing or self._midi_out is None:
+                            hard_stop = True
                             break
                         if is_on:
+                            if drop_perc and chan == 9:
+                                continue
+                            scaled_vel = max(1, min(127, int(round(vel * vel_gain))))
                             self._midi_out.send(
-                                mido.Message("note_on", channel=chan, note=pitch, velocity=vel)
+                                mido.Message("note_on", channel=chan, note=pitch, velocity=scaled_vel)
                             )
                             if chan != 9:
                                 self._active_notes.add((chan, pitch))
@@ -338,21 +541,43 @@ class MIDIStreamerThread:
                             )
                             self._active_notes.discard((chan, pitch))
 
-                    if is_on and (notes_sent == 1 or notes_sent % 5 == 0):
+                    if is_on and fade_out_start is None and (notes_sent == 1 or notes_sent % 5 == 0):
                         self._notify(mood_name, midi_path.name, notes_sent, f"MIDI attivo ({file_dur:.1f}s)")
+
+                if hard_stop:
+                    with self._lock:
+                        self._all_notes_off_locked()
+                    break
+
+                if fade_done or fade_out_start is not None:
+                    self._release_notes_gracefully(staggered=True)
+                    # Let SuperCollider's reverb tail act as a clean bridge between keys
+                    bridge_end = time.perf_counter() + bridge_sec
+                    while time.perf_counter() < bridge_end and not self._shutdown.is_set():
+                        with self._lock:
+                            if not self._playing:
+                                break
+                        time.sleep(0.02)
+                    pending_fade_in_sec = next_fade_in
+                    break
 
                 with self._lock:
                     self._all_notes_off_locked()
 
-                if interrupted:
-                    break
-
 
 class MoodSelectorApp:
-    def __init__(self, root: tk.Tk, midi_dir: Path, sc_ip: str, sc_port: int, default_interval: float):
+    def __init__(
+        self,
+        root: tk.Tk,
+        midi_dir: Path,
+        sc_ip: str,
+        sc_port: int,
+        default_interval: float,
+        default_fade_sec: float = 3.0,
+    ):
         self.root = root
         self.root.title("Mindstate — Selettore Mood MIDI → SuperCollider")
-        self.root.geometry("550x590")
+        self.root.geometry("590x600")
         self.root.configure(bg="#181a1f")
         self.root.resizable(False, False)
 
@@ -360,6 +585,7 @@ class MoodSelectorApp:
         self.auto_cycle_var = tk.BooleanVar(value=False)
         self.send_eeg_var = tk.BooleanVar(value=True)
         self.interval_var = tk.DoubleVar(value=default_interval)
+        self.fade_var = tk.DoubleVar(value=default_fade_sec)
         self.port_var = tk.StringVar()
         self._auto_job: str | None = None
         self._auto_idx: int = 0
@@ -368,6 +594,7 @@ class MoodSelectorApp:
             midi_dir=midi_dir,
             sc_ip=sc_ip,
             sc_port=sc_port,
+            transition_sec=default_fade_sec,
             on_status=self._schedule_status_update,
         )
 
@@ -529,7 +756,37 @@ class MoodSelectorApp:
             bg="#181a1f",
             fg="#e1e4e8",
             font=("Segoe UI", 9),
-        ).pack(side="left", padx=(4, 0))
+        ).pack(side="left", padx=(4, 14))
+
+        tk.Label(
+            ctrl_frame,
+            text="Transizione:",
+            bg="#181a1f",
+            fg="#e1e4e8",
+            font=("Segoe UI", 9),
+        ).pack(side="left", padx=(0, 4))
+
+        fade_spin = tk.Spinbox(
+            ctrl_frame,
+            from_=0.0,
+            to=8.0,
+            increment=0.5,
+            width=4,
+            textvariable=self.fade_var,
+            command=self._on_fade_changed,
+            font=("Segoe UI", 9),
+        )
+        fade_spin.pack(side="left")
+        fade_spin.bind("<Return>", lambda _e: self._on_fade_changed())
+        fade_spin.bind("<FocusOut>", lambda _e: self._on_fade_changed())
+
+        tk.Label(
+            ctrl_frame,
+            text="s",
+            bg="#181a1f",
+            fg="#e1e4e8",
+            font=("Segoe UI", 9),
+        ).pack(side="left", padx=(3, 0))
 
         eeg_row = tk.Frame(self.root, bg="#181a1f")
         eeg_row.pack(fill="x", padx=18, pady=(0, 6))
@@ -664,6 +921,12 @@ class MoodSelectorApp:
             ),
         )
 
+    def _on_fade_changed(self) -> None:
+        try:
+            self.player.set_transition_sec(float(self.fade_var.get()))
+        except Exception:
+            pass
+
     def _on_close(self) -> None:
         if self._auto_job is not None:
             self.root.after_cancel(self._auto_job)
@@ -677,6 +940,7 @@ def main() -> None:
     parser.add_argument("--sc-ip", type=str, default="127.0.0.1")
     parser.add_argument("--sc-port", type=int, default=57120)
     parser.add_argument("--interval", type=float, default=15.0)
+    parser.add_argument("--fade-sec", type=float, default=3.0, help="Durata transizione fluida tra mood (secondi)")
     args = parser.parse_args()
 
     root = tk.Tk()
@@ -686,6 +950,7 @@ def main() -> None:
         sc_ip=args.sc_ip,
         sc_port=args.sc_port,
         default_interval=args.interval,
+        default_fade_sec=args.fade_sec,
     )
     root.mainloop()
 

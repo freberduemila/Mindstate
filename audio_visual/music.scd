@@ -36,9 +36,9 @@ s.waitForBoot({
 		atk=0.02, dec=0.35, sus=0.75, rel=0.45,
 		arousalBus=0, thetaBus=0, valenceBus=0|
 
-		var arousal = In.kr(arousalBus, 1);
-		var theta   = In.kr(thetaBus, 1);
-		var valence = In.kr(valenceBus, 1);
+		var arousal = In.kr(arousalBus, 1).lag(0.6);
+		var theta   = In.kr(thetaBus, 1).lag(0.6);
+		var valence = In.kr(valenceBus, 1).lag(0.6);
 
 		var env = EnvGen.kr(Env.adsr(atk, dec, sus, rel), gate, doneAction: 2);
 		var sub = SinOsc.ar(freq) + (0.25 * LFTri.ar(freq * 2));
@@ -55,13 +55,13 @@ s.waitForBoot({
 		|out=0, freq=220, amp=0.35, gate=1,
 		arousalBus=0, valenceBus=0, focusBus=0, tbrBus=0, faaBus=0, alphaBus=0, gammaBus=0|
 
-		var arousal = In.kr(arousalBus, 1);
-		var valence = In.kr(valenceBus, 1);
-		var focus   = In.kr(focusBus, 1);
-		var tbr     = In.kr(tbrBus, 1); // Alto = Theta (caldo), Basso = Beta (brillante)
-		var faa     = In.kr(faaBus, 1);
-		var alpha   = In.kr(alphaBus, 1);
-		var gamma   = In.kr(gammaBus, 1);
+		var arousal = In.kr(arousalBus, 1).lag(0.6);
+		var valence = In.kr(valenceBus, 1).lag(0.6);
+		var focus   = In.kr(focusBus, 1).lag(0.6);
+		var tbr     = In.kr(tbrBus, 1).lag(0.6); // Alto = Theta (caldo), Basso = Beta (brillante)
+		var faa     = In.kr(faaBus, 1).lag(0.6);
+		var alpha   = In.kr(alphaBus, 1).lag(0.6);
+		var gamma   = In.kr(gammaBus, 1).lag(0.6);
 
 		// ADSR dinamico: Attack più lento se calmo, Release più lungo se Valence alta
 		var atk = LinLin.kr(arousal, 0, 1, 1.4, 0.25);
@@ -91,11 +91,11 @@ s.waitForBoot({
 		|out=0, freq=440, amp=0.4, gate=1,
 		focusBus=0, valenceBus=0, arousalBus=0, thetaBus=0, betaBus=0|
 
-		var focus   = In.kr(focusBus, 1);
-		var valence = In.kr(valenceBus, 1);
-		var arousal = In.kr(arousalBus, 1);
-		var theta   = In.kr(thetaBus, 1);
-		var beta    = In.kr(betaBus, 1);
+		var focus   = In.kr(focusBus, 1).lag(0.5);
+		var valence = In.kr(valenceBus, 1).lag(0.5);
+		var arousal = In.kr(arousalBus, 1).lag(0.5);
+		var theta   = In.kr(thetaBus, 1).lag(0.5);
+		var beta    = In.kr(betaBus, 1).lag(0.5);
 
 		// ADSR: alto Focus rende l'articolazione più definita e asciutta
 		var atk = LinLin.kr(focus, 0, 1, 0.04, 0.008);
@@ -120,9 +120,9 @@ s.waitForBoot({
 		|out=0, midiNote=60, amp=0.5,
 		valenceBus=0, arousalBus=0, focusBus=0|
 
-		var valence = In.kr(valenceBus, 1);
-		var arousal = In.kr(arousalBus, 1);
-		var focus   = In.kr(focusBus, 1);
+		var valence = In.kr(valenceBus, 1).lag(0.2);
+		var arousal = In.kr(arousalBus, 1).lag(0.2);
+		var focus   = In.kr(focusBus, 1).lag(0.2);
 
 		// Mappa la nota MIDI su registro grave (gong/tom) o acuto (legnetti/woodblock)
 		var isWood = (midiNote >= 40).asInteger;
@@ -154,9 +154,9 @@ s.waitForBoot({
 	SynthDef(\neuroMasterFX, {
 		|inBus=0, out=0, valenceBus=0, arousalBus=0, betaBus=0|
 		var dry     = In.ar(inBus, 2);
-		var valence = In.kr(valenceBus, 1).lag(0.3);
-		var arousal = In.kr(arousalBus, 1).lag(0.3);
-		var beta    = In.kr(betaBus, 1).lag(0.3);
+		var valence = In.kr(valenceBus, 1).lag(0.9);
+		var arousal = In.kr(arousalBus, 1).lag(0.9);
+		var beta    = In.kr(betaBus, 1).lag(0.9);
 
 		// Delay direttamente proporzionale ad Arousal
 		var delayTime = LinLin.kr(arousal, 0, 1, 0.42, 0.16);
@@ -222,9 +222,21 @@ s.waitForBoot({
 	// Tabelle voci polifoniche per chiudere correttamente le note su noteOff
 	~voices = Array.fill(16, { IdentityDictionary.new });
 
+	// Helper: ferma il sequencer di test appena arriva una nota MIDI per evitare sovrapposizioni
+	~stopTestLoop = {
+		if (~testLoop.notNil) {
+			~testLoop.stop;
+			~testLoop = nil;
+			if (~testSub.notNil) { ~testSub.set(\gate, 0); ~testSub = nil; };
+			if (~testPad.notNil) { ~testPad.do(_.set(\gate, 0)); ~testPad = nil; };
+			"[NeuroSoundscape SC] MIDI rilevato: loop interno fermato, controllo passato al MIDI live!".postln;
+		};
+	};
+
 	MIDIdef.noteOn(\mmtNoteOn, { |vel, num, chan, src|
 		var amp = (vel / 127.0).linlin(0, 1, 0.1, 0.85);
 		var synth;
+		if (~testLoop.notNil) { ~stopTestLoop.value; };
 
 		// Se esisteva già una nota uguale attiva su quel canale, chiudila
 		if(~voices[chan][num].notNil) {
@@ -287,89 +299,89 @@ s.waitForBoot({
 	});
 
 	"[NeuroSoundscape SC] 4 Strumenti + OSC (57120) + MIDI MMT pronti!".postln;
-});
 
-// =========================================================================
-// 5. SEQUENCER INTERNO DI TEST (suona subito con EEG, senza bisogno del MIDI)
-// =========================================================================
-~testLoop = Routine({
-	var chords = [
-		[45, 57, 60, 64, 67], // Am7
-		[41, 53, 57, 60, 64], // Fmaj7
-		[48, 55, 60, 64, 67], // C
-		[43, 55, 59, 62, 67]  // G
-	];
-	var melodyNotes = [69, 72, 74, 76, 79, 81];
-	var step = 0;
+	// =========================================================================
+	// 5. SEQUENCER INTERNO DI TEST (suona subito con EEG, senza bisogno del MIDI)
+	// =========================================================================
+	~testLoop = Routine({
+		var chords = [
+			[45, 57, 60, 64, 67], // Am7
+			[41, 53, 57, 60, 64], // Fmaj7
+			[48, 55, 60, 64, 67], // C
+			[43, 55, 59, 62, 67]  // G
+		];
+		var melodyNotes = [69, 72, 74, 76, 79, 81];
+		var step = 0;
 
-	inf.do {
-		var focus = ~eeg[\focus].clip(0, 1);
-		var arousal = ~eeg[\arousal].clip(0, 1);
-		var beatDur = focus.linlin(0, 1, 0.55, 0.30); // Tempo guidato da Focus
-		var chord = chords[(step div: 8) % chords.size];
+		inf.do {
+			var focus = ~eeg[\focus].clip(0, 1);
+			var arousal = ~eeg[\arousal].clip(0, 1);
+			var beatDur = focus.linlin(0, 1, 0.55, 0.30); // Tempo guidato da Focus
+			var chord = chords[(step div: 8) % chords.size];
 
-		// Ogni 8 step: cambia accordo sul Pad e nota sul Sub
-		if (step % 8 == 0) {
-			if (~testSub.notNil) { ~testSub.set(\gate, 0) };
-			if (~testPad.notNil) { ~testPad.do(_.set(\gate, 0)) };
+			// Ogni 8 step: cambia accordo sul Pad e nota sul Sub
+			if (step % 8 == 0) {
+				if (~testSub.notNil) { ~testSub.set(\gate, 0) };
+				if (~testPad.notNil) { ~testPad.do(_.set(\gate, 0)) };
 
-			~testSub = Synth(\neuroSub, [
-				\out, ~fxBus, \freq, (chord[0] - 12).midicps, \amp, 0.45,
-				\arousalBus, ~ctrlBus[\arousal],
-				\thetaBus,   ~ctrlBus[\theta],
-				\valenceBus, ~ctrlBus[\valence]
-			]);
-
-			~testPad = chord[1..].collect { |n|
-				Synth(\neuroPad, [
-					\out, ~fxBus, \freq, n.midicps, \amp, 0.25,
+				~testSub = Synth(\neuroSub, [
+					\out, ~fxBus, \freq, (chord[0] - 12).midicps, \amp, 0.45,
 					\arousalBus, ~ctrlBus[\arousal],
-					\valenceBus, ~ctrlBus[\valence],
+					\thetaBus,   ~ctrlBus[\theta],
+					\valenceBus, ~ctrlBus[\valence]
+				]);
+
+				~testPad = chord[1..].collect { |n|
+					Synth(\neuroPad, [
+						\out, ~fxBus, \freq, n.midicps, \amp, 0.25,
+						\arousalBus, ~ctrlBus[\arousal],
+						\valenceBus, ~ctrlBus[\valence],
+						\focusBus,   ~ctrlBus[\focus],
+						\tbrBus,     ~ctrlBus[\tbr],
+						\faaBus,     ~ctrlBus[\faa],
+						\alphaBus,   ~ctrlBus[\alpha],
+						\gammaBus,   ~ctrlBus[\gamma]
+					]);
+				};
+			};
+
+			// Melodia sul Lead (più densa quando Arousal è alta)
+			if ( (step % 2 == 0) and: { (0.35 + (arousal * 0.55)).coin } ) {
+				var mNote = melodyNotes.choose;
+				var lead = Synth(\neuroLead, [
+					\out, ~fxBus, \freq, mNote.midicps, \amp, 0.28,
 					\focusBus,   ~ctrlBus[\focus],
-					\tbrBus,     ~ctrlBus[\tbr],
-					\faaBus,     ~ctrlBus[\faa],
-					\alphaBus,   ~ctrlBus[\alpha],
-					\gammaBus,   ~ctrlBus[\gamma]
+					\valenceBus, ~ctrlBus[\valence],
+					\arousalBus, ~ctrlBus[\arousal],
+					\thetaBus,   ~ctrlBus[\theta],
+					\betaBus,    ~ctrlBus[\beta]
+				]);
+				SystemClock.sched(beatDur * 1.4, { lead.set(\gate, 0); nil });
+			};
+
+			// Percussioni cinesi / legnetti
+			if (step % 4 == 0) {
+				Synth(\neuroChinesePerc, [
+					\out, ~fxBus, \midiNote, 36, \amp, 0.35, // Gong / Tom grave
+					\valenceBus, ~ctrlBus[\valence],
+					\arousalBus, ~ctrlBus[\arousal],
+					\focusBus,   ~ctrlBus[\focus]
 				]);
 			};
-		};
+			if (step % 2 == 1) {
+				Synth(\neuroChinesePerc, [
+					\out, ~fxBus, \midiNote, [62, 67, 72].choose, \amp, 0.22, // Legnetti
+					\valenceBus, ~ctrlBus[\valence],
+					\arousalBus, ~ctrlBus[\arousal],
+					\focusBus,   ~ctrlBus[\focus]
+				]);
+			};
 
-		// Melodia sul Lead (più densa quando Arousal è alta)
-		if ( (step % 2 == 0) and: { (0.35 + (arousal * 0.55)).coin } ) {
-			var mNote = melodyNotes.choose;
-			var lead = Synth(\neuroLead, [
-				\out, ~fxBus, \freq, mNote.midicps, \amp, 0.28,
-				\focusBus,   ~ctrlBus[\focus],
-				\valenceBus, ~ctrlBus[\valence],
-				\arousalBus, ~ctrlBus[\arousal],
-				\thetaBus,   ~ctrlBus[\theta],
-				\betaBus,    ~ctrlBus[\beta]
-			]);
-			SystemClock.sched(beatDur * 1.4, { lead.set(\gate, 0); nil });
+			step = step + 1;
+			beatDur.wait;
 		};
+	}).play;
 
-		// Percussioni cinesi / legnetti
-		if (step % 4 == 0) {
-			Synth(\neuroChinesePerc, [
-				\out, ~fxBus, \midiNote, 36, \amp, 0.35, // Gong / Tom grave
-				\valenceBus, ~ctrlBus[\valence],
-				\arousalBus, ~ctrlBus[\arousal],
-				\focusBus,   ~ctrlBus[\focus]
-			]);
-		};
-		if (step % 2 == 1) {
-			Synth(\neuroChinesePerc, [
-				\out, ~fxBus, \midiNote, [62, 67, 72].choose, \amp, 0.22, // Legnetti
-				\valenceBus, ~ctrlBus[\valence],
-				\arousalBus, ~ctrlBus[\arousal],
-				\focusBus,   ~ctrlBus[\focus]
-			]);
-		};
-
-		step = step + 1;
-		beatDur.wait;
-	};
-}).play;
-
-"[NeuroSoundscape SC] 4 Strumenti + OSC (57120) + Loop di Test AVVIATI!".postln;
+	"[NeuroSoundscape SC] 4 Strumenti + OSC (57120) + Loop di Test AVVIATI!".postln;
+});
 )
