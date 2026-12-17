@@ -6,11 +6,11 @@ REM  Mindstate / NeuroSoundscape - Start All Applications (from README.md)
 REM
 REM  Launches:
 REM    1. SuperCollider  (audio_visual\music.scd on UDP 57120)
-REM    2. Source         (LSL Replayer: synthetic / deap / eegmat, or Slider GUI, or live external LSL)
-REM    3. EEG Engine     (main_realtime.py - skipped in slider mode)
-REM    4. OSC Monitor    (tools.osc_monitor on UDP 9000)
-REM    5. Webcam Mood    (mood_midi\webcam_mood_local.py -> MIDI to SuperCollider)
-REM    (Optional: Processing via --processing)
+REM    2. Processing     (audio_visual\dashboard\dashboard.pde on UDP 12000)
+REM    3. Source         (LSL Replayer: synthetic / deap / eegmat, or Slider GUI, or live external LSL)
+REM    4. EEG Engine     (main_realtime.py - skipped in slider mode)
+REM    5. Webcam Mood    (mood_midi\webcam_mood_local.py -> MIDI to SuperCollider + /cam/frame to Processing)
+REM    (Optional: Matplotlib OSC Monitor via --monitor)
 REM
 REM  Optional flags:
 REM    --mode <name>     EEG source: synthetic (default), deap, eegmat, slider, live
@@ -24,8 +24,8 @@ REM    --monitor         Also start Matplotlib OSC Monitor (disabled by default 
 REM    --no-monitor      Do not start OSC Monitor (default)
 REM    --no-sc           Do not start SuperCollider
 REM    --no-camera       Do not start Webcam Mood MIDI controller
-REM    --processing      Also start Processing visual sketch (disabled by default)
-REM    --no-processing   Do not start Processing (default)
+REM    --processing      Start Processing dashboard (default)
+REM    --no-processing   Do not start Processing
 REM    --dry-run         Print commands without launching anything
 REM ============================================================================
 
@@ -42,7 +42,7 @@ set "ARTIFACTS_FLAG=--inject-artifacts"
 set "OFFLINE_FLAG="
 set "RUN_MONITOR=0"
 set "RUN_SC=1"
-set "RUN_PROCESSING=0"
+set "RUN_PROCESSING=1"
 set "RUN_CAMERA=1"
 set "DRY_RUN=0"
 
@@ -242,7 +242,7 @@ set "CMD_ENGINE="%VENV_PY%" "%ROOT_DIR%\main_realtime.py" --montage %MONTAGE% --
 set "CMD_MONITOR="%VENV_PY%" -m tools.osc_monitor --port 9000"
 set "CMD_CAMERA="%VENV_PY%" "%ROOT_DIR%\mood_midi\webcam_mood_local.py""
 set "SC_TEMP_SCRIPT=%TEMP%\mindstate_music.scd"
-set "SKETCH_DIR=%ROOT_DIR%\audio_visual\visual"
+set "SKETCH_DIR=%ROOT_DIR%\audio_visual\dashboard"
 
 if "%DRY_RUN%"=="1" (
     if "%RUN_LSL%"=="1" (
@@ -312,18 +312,18 @@ if "%RUN_SC%"=="1" (
     )
 )
 
-REM --- 2. Processing (Visual - Port 12000) ---
+REM --- 2. Processing (Dashboard - Port 12000) ---
 if "%RUN_PROCESSING%"=="1" (
     if defined PROCESSING_CLI (
-        if exist "%SKETCH_DIR%\visual.pde" (
-            echo [2/6] Starting Processing ^(audio_visual\visual\visual.pde on port 12000^)...
+        if exist "%SKETCH_DIR%\dashboard.pde" (
+            echo [2/6] Starting Processing Dashboard ^(audio_visual\dashboard\dashboard.pde on port 12000^)...
             set "CMD_PROC="%PROCESSING_CLI%" --sketch="%SKETCH_DIR%" --run"
             call :launch "[MindstateApp] Processing" "%ROOT_DIR%" CMD_PROC
         ) else (
-            echo [WARN] Processing sketch not found: %SKETCH_DIR%\visual.pde
+            echo [WARN] Processing sketch not found: %SKETCH_DIR%\dashboard.pde
         )
     ) else (
-        echo [WARN] Processing CLI not found. Open audio_visual\visual\visual.pde manually.
+        echo [WARN] Processing CLI not found. Open audio_visual\dashboard\dashboard.pde manually.
     )
 )
 

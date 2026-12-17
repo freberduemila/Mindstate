@@ -620,6 +620,26 @@ def analyze_frame_bgr(frame: np.ndarray, detector_backend: str = "opencv") -> di
         return None
 
 
+def encode_processing_frame(frame: np.ndarray, pw: int = 83, ph: int = 68) -> bytes:
+    """Center-crop, mirror, resize to 83x68 grayscale bytes for Processing dashboard."""
+    h, w = frame.shape[:2]
+    target_ratio = pw / float(ph)
+    cur_ratio = w / float(h)
+    if cur_ratio > target_ratio:
+        new_w = max(1, int(round(h * target_ratio)))
+        x0 = (w - new_w) // 2
+        crop = frame[:, x0 : x0 + new_w]
+    else:
+        new_h = max(1, int(round(w / target_ratio)))
+        y0 = (h - new_h) // 2
+        crop = frame[y0 : y0 + new_h, :]
+
+    small = cv2.resize(crop, (pw, ph), interpolation=cv2.INTER_AREA)
+    mirrored = cv2.flip(small, 1)
+    gray = cv2.cvtColor(mirrored, cv2.COLOR_BGR2GRAY)
+    return gray.astype(np.uint8).tobytes()
+
+
 def draw_overlay(frame: np.ndarray, status_line: str, detail_line: str, midi_line: str) -> np.ndarray:
     """Draw a readable dark HUD overlay at the bottom of the webcam preview."""
     out = frame.copy()
@@ -647,7 +667,10 @@ def main() -> int:
     parser.add_argument("--transition-sec", type=float, default=3.0, help="Smooth fade transition duration in seconds (default: 3.0).")
     parser.add_argument("--detector", type=str, default="opencv", help="DeepFace detector backend (default: opencv).")
     parser.add_argument("--send-static-eeg", action="store_true", help="Also send static mood EEG values via OSC (disabled by default: MIDI only).")
-    parser.add_argument("--no-preview", action="store_true", help="Disable the OpenCV webcam preview window (console output only).")
+    parser.add_argument("--processing-host", type=str, default="127.0.0.1", help="Processing OSC host for /cam/frame (default: 127.0.0.1).")
+    parser.add_argument("--processing-port", type=int, default=12000, help="Processing OSC port for /cam/frame (default: 12000; 0 to disable).")
+    parser.add_argument("--cam-fps", type=float, default=15.0, help="Camera frame rate sent to Processing via OSC (default: 15.0).")
+    parser.add_argument("--preview", action="store_true", help="Also open the OpenCV preview window (off by default: camera is shown in Processing).")
     args = parser.parse_args()
 
     assets_dir = Path(args.assets_dir)
@@ -677,7 +700,14 @@ def main() -> int:
             "        SuperCollider cannot read from it — open loopMIDI, create a virtual port,\n"
             "        and re-run (or pass --midi-port 'loopMIDI')."
         )
-    show_preview = not args.no_preview
+    show_preview = args.preview
+    proc_osc = (
+        SimpleUDPClient(args.processing_host, args.processing_port)
+        if args.processing_port > 0
+        else None
+    )
+    cam_period = 1.0 / max(1.0, args.cam_fps)
+
     state_lock = threading.Lock()
     latest_frame = {"img": None}
     hud = {
@@ -687,9 +717,11 @@ def main() -> int:
     }
 
     print(f" Static OSC : {'ENABLED' if args.send_static_eeg else 'DISABLED (MIDI only)'}", flush=True)
-    print(f" Preview    : {'ON (live camera window)' if show_preview else 'OFF (--no-preview)'}", flush=True)
+    if proc_osc is not None:
+        print(f" Processing : streaming 83x68 cam -> {args.processing_host}:{args.processing_port} (/cam/frame @ {args.cam_fps:g} FPS)", flush=True)
+    print(f" OpenCV win : {'ON (--preview)' if show_preview else 'OFF (camera displayed in Processing)'}", flush=True)
     print(f" Window     : {args.window_size} captures @ every {args.capture_interval:.1f}s", flush=True)
-    print(" Controls   : press 'q' or Esc in camera window (or Ctrl+C) to stop, 'r' to replay", flush=True)
+    print(" Controls   : Ctrl+C to stop" + (" (or 'q'/Esc in preview, 'r' to replay)" if show_preview else ""), flush=True)
     print("=" * 72, flush=True)
 
     cap = cv2.VideoCapture(args.camera)
@@ -760,6 +792,12 @@ def main() -> int:
                         player.play_mood(expression)
                         changed = True
 
+                    if proc_osc is not None:
+                        try:
+                            proc_osc.send_message("/cam/mood", expression.upper())
+                        except Exception:
+                            pass
+
                     emotion_text = " ".join(
                         f"{emotion_codes[label]}: {avg_emotion[label]:.0f}%"
                         for label in emotion_codes
@@ -784,12 +822,21 @@ def main() -> int:
     worker_thread = threading.Thread(target=deepface_worker, daemon=True)
     worker_thread.start()
 
+    last_proc_send = 0.0
     try:
         while True:
             ok, frame = cap.read()
             if not ok:
                 time.sleep(0.03)
                 continue
+
+            now = time.monotonic()
+            if proc_osc is not None and (now - last_proc_send) >= cam_period:
+                last_proc_send = now
+                try:
+                    proc_osc.send_message("/cam/frame", encode_processing_frame(frame))
+                except Exception:
+                    pass
 
             with state_lock:
                 latest_frame["img"] = frame
@@ -811,7 +858,7 @@ def main() -> int:
                     print("[WARN] OpenCV GUI (imshow) unavailable; continuing in console mode.", flush=True)
                     show_preview = False
             else:
-                time.sleep(0.03)
+                time.sleep(max(0.01, cam_period * 0.5))
 
     except KeyboardInterrupt:
         print("\nStopping local webcam mood detector...", flush=True)

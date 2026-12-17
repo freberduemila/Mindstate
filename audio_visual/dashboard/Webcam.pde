@@ -20,8 +20,9 @@ class Webcam {
   boolean mostraMesh = false;                 // tasto M
 
   void disegna(float x, float y, float w, float h, Stato s, Volto v) {
-    boolean camOk = cam != null && cam.width > 0;
-    if (camOk) disegnaCamera(x, y, w, h, s);
+    byte[] frame = camFrame;
+    boolean camOk = frame != null && frame.length == PW * PH && (millis() - camLastMs < 3000);
+    if (camOk) disegnaCamera(x, y, w, h, s, frame);
     else disegnaSimulato(x, y, w, h);
 
     // mesh: sempre nel feed simulato, a richiesta (M) sopra la camera vera
@@ -42,8 +43,8 @@ class Webcam {
     textSize(11);
     textAlign(LEFT, TOP);
     fill(200, 255, 210);
-    text(camOk ? "CAM_01  LIVE  // FILTER: PHOSPHOR" : "CAM_01  NO DEVICE // SIM FEED", x + 8, y + 6);
-    text("TRACKING  " + (camOk ? "OFF (NEXT: MEDIAPIPE)" : "SIMULATED"), x + 8, y + h - 46);
+    text(camOk ? "CAM_01  LIVE  // FILTER: PHOSPHOR" : "CAM_01  WAIT OSC // SIM FEED", x + 8, y + 6);
+    text("CAM.MOOD  " + (camOk ? camMood : "SIMULATED"), x + 8, y + h - 46);
     String expr = v.sorriso > 0.15 ? "SMILE" : (v.sorriso < -0.15 ? "FROWN" : "NEUTRAL");
     text("EEG.EXPR  " + expr + "  " + nfs(v.sorriso, 1, 2), x + 8, y + h - 32);
     text("BLINK     " + (s.quality < 0.5 ? "DETECTED" : "--"), x + 8, y + h - 18);
@@ -55,22 +56,9 @@ class Webcam {
     }
   }
 
-  void disegnaCamera(float x, float y, float w, float h, Stato s) {
+  void disegnaCamera(float x, float y, float w, float h, Stato s, byte[] frame) {
     int W = (int) w, H = (int) h;
     if (schermo == null || schermo.width != W || schermo.height != H) schermo = createGraphics(W, H);
-
-    // 1. disegno la camera su un foglio piccolo DENTRO la scheda video (li' arrivano i fotogrammi),
-    //    gia' rimpicciolita, centrata e specchiata; poi ne leggo i pixel
-    if (piccola == null) piccola = createGraphics(PW, PH, P2D);
-    float k = max((float) PW / cam.width, (float) PH / cam.height);   // riempie tutto, taglia i bordi
-    piccola.beginDraw();
-    piccola.background(0);
-    piccola.translate(PW, 0);
-    piccola.scale(-1, 1);            // specchio: ti vedi come in uno specchio
-    piccola.imageMode(CENTER);
-    piccola.image(cam, PW / 2.0, PH / 2.0, cam.width * k, cam.height * k);
-    piccola.endDraw();
-    piccola.loadPixels();            // copia i pixel dalla scheda video alla memoria
 
     // colore dei fosfori: verde, con un po' del colore del mood
     color fosforo = lerpColor(color(90, 255, 140), s.colore, 0.3);
@@ -87,8 +75,8 @@ class Webcam {
     for (int py = 0; py < PH; py++) {
       int offset = (glitch && abs(py - rigaGlitch) < 3) ? spostamento : 0;
       for (int px = 0; px < PW; px++) {
-        int sx = constrain(px + offset, 0, PW - 1);            // (lo specchio e' gia' fatto) + glitch
-        float lum = brightness(piccola.pixels[py * PW + sx]);   // 0..255
+        int sx = constrain(px + offset, 0, PW - 1);            // (lo specchio e' gia' fatto in Python) + glitch
+        float lum = frame[py * PW + sx] & 0xFF;                // 0..255
 
         lum = constrain((lum - 128) * 1.5 + 128, 0, 255);       // contrasto
         lum = round(lum / 255 * 5) / 5.0 * 255;                 // 6 livelli di luce

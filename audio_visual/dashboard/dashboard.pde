@@ -20,17 +20,19 @@
 //          ESC = chiude
 //
 //  Librerie da installare (Sketch -> Import Library -> Manage Libraries):
-//    oscP5  e  "Video Library for Processing 4"
+//    oscP5   (la webcam arriva via OSC da webcam_mood_local.py su /cam/frame)
 // =====================================================================
 
 import oscP5.*;
 import netP5.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.HashSet;
-import processing.video.*;   // libreria "Video" di Processing: serve per la webcam
 
 OscP5 osc;
-Capture cam;                 // la webcam (resta null se non ce n'e' una)
+// Frame webcam 83x68 in scala di grigi spedito da Python (webcam_mood_local.py) via OSC
+volatile byte[] camFrame = null;
+volatile int camLastMs = -10000;
+volatile String camMood = "--";
 // "rubrica": indirizzo OSC -> ultimo valore ricevuto.
 // La scrive oscEvent (quando arriva un messaggio), la legge Stato (a ogni frame).
 ConcurrentHashMap<String, Float> valori = new ConcurrentHashMap<String, Float>();
@@ -70,7 +72,10 @@ void setup() {
   fontUI = createFont("Consolas", 32);   // creato grande: resta nitido quando la tela viene ingrandita
   textFont(fontUI);
 
-  osc = new OscP5(this, 12000);   // ascolta sulla porta 12000
+  OscProperties oscProps = new OscProperties();
+  oscProps.setListeningPort(12000);
+  oscProps.setDatagramSize(16384);   // spazio sufficiente per il blob /cam/frame (83x68 = 5644 byte)
+  osc = new OscP5(this, oscProps);   // ascolta sulla porta 12000
 
   stato    = new Stato();
   volto    = new Volto("canonical_face_model.obj", (int) (iw(L_VOLTO) * S), (int) (ih(L_VOLTO) * S));
@@ -80,36 +85,8 @@ void setup() {
   effettoCRT = creaEffettoCRT();
 
   stato.aggiungiLog("BOOT SEQUENCE COMPLETE // LISTENING ON UDP 12000");
-  // la webcam ci mette secondi ad avviarsi: la cerco in parallelo ("thread"),
-  // altrimenti setup() supera i 5 secondi che Processing concede e lo sketch si blocca
-  stato.aggiungiLog("CAMERA: SEARCHING...");
-  thread("avviaCamera");
+  stato.aggiungiLog("CAMERA: WAITING FOR PYTHON OSC STREAM (/cam/frame)");
   stato.aggiungiLog("KEYS: [D] DEMO  [M] MESH ON CAM  [S] SCREENSHOT");
-}
-
-// cerca le webcam collegate e accende la prima; se qualcosa va storto, resta il feed simulato
-void avviaCamera() {
-  try {
-    String[] camere = Capture.list();
-    if (camere.length == 0) {
-      stato.aggiungiLog("NO CAMERA FOUND // SIM FEED");
-      return;
-    }
-    printArray(camere);   // la lista compare nella console di Processing
-    cam = new Capture(this, camere[0]);
-    cam.start();
-    stato.aggiungiLog("CAMERA ONLINE: " + camere[0]);
-  }
-  catch (Exception e) {
-    cam = null;
-    stato.aggiungiLog("CAMERA ERROR // SIM FEED");
-    println(e);
-  }
-}
-
-// parte da sola quando la webcam ha un fotogramma nuovo: lo legge
-void captureEvent(Capture c) {
-  c.read();
 }
 
 void draw() {
@@ -156,6 +133,18 @@ void draw() {
 
 // ---------- INGRESSO: parte da sola a ogni messaggio OSC ----------
 void oscEvent(OscMessage m) {
+  if (m.checkAddrPattern("/cam/frame") && m.checkTypetag("b")) {
+    byte[] blob = m.get(0).blobValue();
+    if (blob != null && blob.length == 83 * 68) {
+      camFrame = blob;
+      camLastMs = millis();
+    }
+    return;
+  }
+  if (m.checkAddrPattern("/cam/mood") && m.checkTypetag("s")) {
+    camMood = m.get(0).stringValue();
+    return;
+  }
   if (m.checkTypetag("f")) {          // "f" = il messaggio contiene un numero decimale
     valori.put(m.addrPattern(), m.get(0).floatValue());
   }
