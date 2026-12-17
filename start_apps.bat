@@ -8,8 +8,8 @@ REM  Launches:
 REM    1. LSL Replayer   (sources.lsl_replayer)
 REM    2. EEG Engine     (main_realtime.py)
 REM    3. OSC Monitor    (tools.osc_monitor on UDP 9000)
-REM    4. SuperCollider  (core\src\music.scd on UDP 57120)
-REM    5. Processing     (core\src\visual.pde on UDP 12000)
+REM    4. SuperCollider  (audio_visual\music.scd on UDP 57120)
+REM    5. Processing     (audio_visual\visual\visual.pde on UDP 12000)
 REM
 REM  Optional flags:
 REM    --4ch             Use 4-channel montage instead of 8ch
@@ -100,8 +100,8 @@ REM --- Build README commands ---
 set "CMD_LSL="%VENV_PY%" -m sources.lsl_replayer --mode synthetic --montage %MONTAGE% %ARTIFACTS_FLAG%"
 set "CMD_ENGINE="%VENV_PY%" "%ROOT_DIR%\main_realtime.py" --montage %MONTAGE% --calibrate-sec %CALIBRATE_SEC% --verbose %OFFLINE_FLAG%"
 set "CMD_MONITOR="%VENV_PY%" -m tools.osc_monitor --port 9000"
-set "SC_SCRIPT=%ROOT_DIR%\core\src\music.scd"
-set "SKETCH_DIR=%TEMP%\mindstate_sketch\visual"
+set "SC_SCRIPT=%ROOT_DIR%\audio_visual\music.scd"
+set "SKETCH_DIR=%ROOT_DIR%\audio_visual\visual"
 
 if "%DRY_RUN%"=="1" (
     echo [DRY RUN] Terminal 1 - LSL Replayer:
@@ -123,7 +123,6 @@ if "%DRY_RUN%"=="1" (
     if "%RUN_PROCESSING%"=="1" (
         if defined PROCESSING_CLI (
             echo [DRY RUN] Processing ^(UDP 12000^):
-            echo   copy "%ROOT_DIR%\core\src\visual.pde" "!SKETCH_DIR!\visual.pde"
             echo   "!PROCESSING_CLI!" --sketch="!SKETCH_DIR!" --run
         ) else (
             echo [DRY RUN] Processing: skipped ^(processing-java.bat not found^)
@@ -137,7 +136,7 @@ set "STARTED_SC=0"
 if "%RUN_SC%"=="1" (
     if defined SCLANG (
         if exist "%SC_SCRIPT%" (
-            echo [1/5] Starting SuperCollider ^(core\src\music.scd on port 57120^)...
+            echo [1/5] Starting SuperCollider ^(audio_visual\music.scd on port 57120^)...
             start "Mindstate - SuperCollider" /D "%ROOT_DIR%" cmd /k ""%SCLANG%" "%SC_SCRIPT%""
             set "STARTED_SC=1"
             timeout /t 2 /nobreak >nul
@@ -145,23 +144,21 @@ if "%RUN_SC%"=="1" (
             echo [WARN] SuperCollider script not found: %SC_SCRIPT%
         )
     ) else (
-        echo [WARN] SuperCollider ^(sclang.exe^) not found. Open core\src\music.scd manually.
+        echo [WARN] SuperCollider ^(sclang.exe^) not found. Open audio_visual\music.scd manually.
     )
 )
 
 REM --- 2. Processing (Visual - Port 12000) ---
 if "%RUN_PROCESSING%"=="1" (
     if defined PROCESSING_CLI (
-        if exist "%ROOT_DIR%\core\src\visual.pde" (
-            echo [2/5] Starting Processing ^(core\src\visual.pde on port 12000^)...
-            if not exist "%SKETCH_DIR%" mkdir "%SKETCH_DIR%"
-            copy /Y "%ROOT_DIR%\core\src\visual.pde" "%SKETCH_DIR%\visual.pde" >nul
+        if exist "%SKETCH_DIR%\visual.pde" (
+            echo [2/5] Starting Processing ^(audio_visual\visual\visual.pde on port 12000^)...
             start "Mindstate - Processing" /D "%ROOT_DIR%" cmd /k ""%PROCESSING_CLI%" --sketch="%SKETCH_DIR%" --run"
         ) else (
-            echo [WARN] Processing sketch not found: %ROOT_DIR%\core\src\visual.pde
+            echo [WARN] Processing sketch not found: %SKETCH_DIR%\visual.pde
         )
     ) else (
-        echo [WARN] Processing CLI not found. Open core\src\visual.pde manually.
+        echo [WARN] Processing CLI not found. Open audio_visual\visual\visual.pde manually.
     )
 )
 

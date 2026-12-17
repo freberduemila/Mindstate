@@ -6,9 +6,56 @@ Sistema di inferenza neurofisiologica e affettiva in tempo reale progettato per 
 * **Ramo B — Foundation Model AI (`4 Hz` / `250 ms`):** Encoder spazio-temporale pre-addestrato `brain-bzh/reve-base` (congelato) abbinato a due *Task Head* leggere per stimare continuamente **Focus/Rest**, **Valence** e **Arousal**.
 * **Connettività OSC Multi-Target:** Trasmissione simultanea via UDP verso **JUCE** (porta `9000`), **SuperCollider** (porta `57120`) e **Processing** (porta `12000`), mantenendo la retrocompatibilità con `/eeg/state` e `/eeg/label`.
 
+```text
+LSL Stream (Simulatore / DEAP / Muse 2)
+        │
+        ▼
+main_realtime.py ──┬── Ramo A: DSP + ArtifactGate (10 Hz)
+                   └── Ramo B: REVE + Task Heads (4 Hz)
+        │
+        ▼  OSC over UDP
+   ┌────┴──────────────┬───────────────────┐
+   ▼                   ▼                   ▼
+JUCE / OSC Monitor  SuperCollider      Processing
+   (UDP 9000)        (UDP 57120)        (UDP 12000)
+```
+
 ---
 
-## 1. Setup dell'Ambiente
+## 1. Struttura del Progetto
+
+```text
+Mindstate/
+├── main_realtime.py          # Motore EEG unificato (Ramo A DSP + Ramo B REVE)
+├── start_apps.bat            # Script di avvio rapido Windows per tutto lo stack live
+├── requirements.txt          # Dipendenze Python
+├── README.md
+│
+├── config/                   # Configurazione pipeline EEG e mappatura OSC (.yaml)
+├── processing/               # Filtri causali, ArtifactGate, RingBuffer, feature DSP
+├── models/                   # Wrapper REVE, Task Head e calibrazione baseline
+├── bridge/                   # Invio pacchetti OSC multi-target
+├── sources/                  # Simulatore LSL (sintetico/DEAP) e GUI slider OSC per test manuali
+├── checkpoints/              # Pesi pre-addestrati delle Task Head (8ch già inclusi)
+│
+├── audio_visual/             # Render audio e visivo
+│   ├── music.scd             # Synth SuperCollider (UDP 57120)
+│   └── visual/
+│       └── visual.pde        # Sketch Processing (UDP 12000)
+│
+├── mood_midi/                # Sottosistema MIDI basato su mood (opzionale)
+│   ├── mood_selector_gui.py  # GUI per inviare i file MIDI dei mood a SuperCollider
+│   ├── mood_mmt_generator.py # Generatore offline MIDI con Multitrack Music Transformer
+│   └── assets/               # File .mid per mood e mood_bank/
+│
+├── tools/                    # Dashboard OSC (osc_monitor.py) e runner solo-DSP (run_dsp_realtime.py)
+├── tests/                    # Stress-test end-to-end in tempo reale
+└── training/                 # Script di preparazione DEAP/EEGMAT e addestramento Task Head
+```
+
+---
+
+## 2. Setup dell'Ambiente
 
 Assicurati di utilizzare **Python 3.10+** e installa tutte le dipendenze necessarie:
 
@@ -21,69 +68,50 @@ python -m venv .venv
 # Su Linux / macOS:
 source .venv/bin/activate
 
-# Installa i pacchetti richiesti
+# Installa tutti i pacchetti richiesti
 pip install -r requirements.txt
-pip install einops>=0.7.0 pylsl python-osc matplotlib scipy scikit-learn pyyaml mne transformers huggingface_hub
 ```
 
-*(Nota: al primo avvio senza `--offline-backbone`, Hugging Face scaricherà automaticamente i pesi di `brain-bzh/reve-base` e `brain-bzh/reve-positions`).*
+*(Nota: i checkpoint pre-addestrati a 8 canali sono già presenti in `checkpoints/`, quindi puoi avviare subito il sistema senza ri-addestrare i modelli. Al primo avvio senza `--offline-backbone`, Hugging Face scaricherà automaticamente i pesi di `brain-bzh/reve-base` e `brain-bzh/reve-positions`.)*
 
 ---
 
-## 2. Download e Preparazione dei Dataset (Milestone 3 & 4)
+## 3. Avvio Rapido (Windows — Consigliato)
 
-Per addestrare le due *Task Head* (`FocusRestHead` e `AffectiveRegressionHead`) servono i dataset **EEGMAT** (carico cognitivo / calcolo mentale) e **DEAP** (emozioni Valence/Arousal).
+Lo script **`start_apps.bat`** avvia automaticamente l'intera pipeline live in finestre separate (LSL Replayer sintetico, `main_realtime.py`, OSC Monitor, SuperCollider e Processing) e permette di fermare tutto premendo un tasto:
 
-### A. Scaricare i Dataset
-1. **EEGMAT (PhysioNet — Download automatico via terminale):**
-   Puoi scaricare direttamente i 36 soggetti (`Subject00` – `Subject35`, file `*_1.edf` riposo e `*_2.edf` compito mentale) usando `wget` oppure il pacchetto `wfdb`:
-   ```bash
-   mkdir -p data/eegmat
-   # Scarica tutti i file .edf da PhysioNet:
-   wget -r -N -c -np -nH --cut-dirs=4 -A "*.edf" \
-     https://physionet.org/files/eegmat/1.0.0/ -P data/eegmat/
-   ```
-2. **DEAP (Queen Mary University of London — Richiede registrazione gratuita):**
-   * Richiedi l'accesso sul portale ufficiale DEAP e scarica l'archivio **`data_preprocessed_python.zip`**.
-   * Estrai i 32 file **`s01.dat` – `s32.dat`** dentro la cartella `data/deap/`.
+```bat
+:: Avvio completo standard (8 canali, calibrazione 15s, artefatti simulati)
+start_apps.bat
 
-### B. Preprocessing e Addestramento delle Task Head
-Esegui il preprocessing causale e l'addestramento con validazione *Leave-One-Subject-Out* (LOSO) per il montaggio a **8 canali** (e opzionalmente a **4 canali** per **Muse 2**):
+:: Test rapido offline senza calibrazione (utile senza connessione a Hugging Face)
+start_apps.bat --offline --no-calibrate
 
-```bash
-# 1. Prepara i tensori preprocessati (200 Hz, filtro causale 1-45 Hz + CAR)
-python -m training.prepare_deap --raw-dir data/deap --montage 8ch
-python -m training.prepare_eegmat --raw-dir data/eegmat --montage 8ch
+:: Solo pipeline Python (senza SuperCollider e Processing)
+start_apps.bat --no-sc --no-processing
 
-# 2. Addestra le Task Head sopra REVE congelato (salva in checkpoints/)
-python -m training.train_heads --montage 8ch
-
-# (Opzionale) Ripeti per il montaggio a 4 canali (Muse 2: AF7, AF8, TP9, TP10)
-python -m training.prepare_deap --raw-dir data/deap --montage 4ch
-python -m training.prepare_eegmat --raw-dir data/eegmat --montage 4ch
-python -m training.train_heads --montage 4ch
+:: Anteprima dei comandi senza avviare nulla
+start_apps.bat --dry-run
 ```
+
+**Flag supportati da `start_apps.bat`:**
+
+| Flag | Effetto |
+| :--- | :--- |
+| `--4ch` | Usa il montaggio a 4 canali (Muse 2) invece di `8ch` |
+| `--offline` | Passa `--offline-backbone` a `main_realtime.py` (nessun download HF) |
+| `--no-calibrate` | Imposta `--calibrate-sec 0` |
+| `--no-artifacts` | Disabilita `--inject-artifacts` nel simulatore LSL |
+| `--no-monitor` | Non avvia la dashboard grafica OSC |
+| `--no-sc` | Non avvia SuperCollider |
+| `--no-processing` | Non avvia Processing |
+| `--dry-run` | Stampa i comandi che verrebbero eseguiti senza lanciarli |
 
 ---
 
-## 3. Suite di Test e Verifica (Integrità e Robustezza)
+## 4. Avvio Manuale (Linux / macOS / Debug)
 
-Prima di una sessione dal vivo o dopo modifiche al codice, esegui questi test per verificare l'intera pipeline:
-
-```bash
-# 1. Test unitario dei moduli DSP, ArtifactGate, RingBuffer, REVE e OSC
-python verify_pipeline.py
-
-# 2. Stress-test di robustezza in tempo reale (~17 secondi):
-# Verifica riposo -> blink 180 uV + flatline (Sample-and-Hold) -> focus -> disconnessione/riconnessione LSL
-python -m tests.stress_test_realtime
-```
-
----
-
-## 4. Esecuzione del Sistema Completo dal Vivo
-
-Apri **3 terminali** nella root `Mindstate-main/` (con `.venv` attivo):
+Se preferisci lanciare i componenti singolarmente (o su Linux/macOS), apri **3 terminali** nella root `Mindstate/` con `.venv` attivo:
 
 ### Terminale 1 — Sorgente LSL (Simulatore o Caschetto Reale)
 * **Modalità Sintetica con Artefatti** (testa transizioni riposo/focus/emozioni e il blocco *Sample-and-Hold*):
@@ -98,7 +126,7 @@ Apri **3 terminali** nella root `Mindstate-main/` (con `.venv` attivo):
   ```bash
   muselsl stream
   ```
-  *(In questo caso imposta `stream_name` in `config/pipeline_params.yaml` sul nome dello stream Muse e avvia `main_realtime.py` con `--montage 4ch`)*.
+  *(Imposta `stream_name` in `config/pipeline_params.yaml` sul nome dello stream Muse e avvia `main_realtime.py` con `--montage 4ch`.)*
 
 ### Terminale 2 — Motore EEG Unificato (`main_realtime.py`)
 ```bash
@@ -109,31 +137,64 @@ python main_realtime.py --montage 8ch --calibrate-sec 15 --verbose
   * `--calibrate-sec 0`: salta la fase di calibrazione iniziale.
   * `--offline-backbone`: usa l'encoder locale di fallback senza connettersi a Hugging Face.
   * `--montage 4ch`: attiva la configurazione a 4 elettrodi per Muse 2.
+* *(Opzionale)* Per eseguire **solo il ramo DSP** senza REVE:
+  ```bash
+  python -m tools.run_dsp_realtime --montage 8ch --verbose
+  ```
 
 ### Terminale 3 — Dashboard Grafica di Monitoraggio OSC
 ```bash
 python -m tools.osc_monitor --port 9000
 ```
 
----
-
-## 5. Avvio della Parte Audio e Visiva (SuperCollider & Processing)
-
-`main_realtime.py` invia automaticamente tutti i pacchetti OSC in parallelo sulle porte **9000** (JUCE), **57120** (SuperCollider) e **12000** (Processing):
+### Audio & Visual (Avvio Manuale)
+`main_realtime.py` trasmette automaticamente i pacchetti OSC sulle porte **9000** (JUCE), **57120** (SuperCollider) e **12000** (Processing):
 
 1. **SuperCollider (Audio — Porta `57120`):**
-   * Apri `core/src/music.scd` nell'IDE di SuperCollider.
+   * Apri `audio_visual/music.scd` nell'IDE di SuperCollider.
    * Avvia il server audio: seleziona `s.boot;` e premi **`Ctrl + Invio`** (`Cmd + Invio` su macOS).
    * Seleziona tutto il file (**`Ctrl + A`**) e premi **`Ctrl + Invio`** per avviare i synth.
    * **Per fermare i suoni:** premi **`Ctrl + .`** (`Cmd + .` su macOS) oppure esegui `s.freeAll;`.
 2. **Processing (Visual — Porta `12000`):**
-   * Apri `core/src/visual.pde` nell'IDE di Processing.
+   * Apri `audio_visual/visual/visual.pde` nell'IDE di Processing.
    * Verifica che sia installata la libreria **oscP5** (*Sketch $\rightarrow$ Import Library... $\rightarrow$ Manage Libraries...*).
    * Premi **Run** (triangolo Play).
 
 ---
 
-## 6. Mappa dei Messaggi OSC Trasmessi
+## 5. Strumenti Opzionali (Slider OSC & Selettore Mood MIDI)
+
+### A. GUI Slider OSC per Test Audio/Visivi (`synthetic_slider_gui.py`)
+Per isolare singoli parametri o testare valori estremi su SuperCollider / Processing senza avviare l'intera pipeline EEG + LSL:
+
+```bash
+python -m sources.synthetic_slider_gui
+```
+
+### B. Selettore Mood MIDI (`mood_selector_gui.py`)
+Per riprodurre brani MIDI associati ai 7 mood verso i 4 canali synth di `audio_visual/music.scd` (Canali `0=Sub`, `1=Pad`, `2=Lead`, `9=Perc`):
+
+```bash
+python mood_midi/mood_selector_gui.py
+```
+
+* Legge automaticamente i file in `mood_midi/assets/` (`<mood>.mid` o `mood_bank/<mood>_*.mid`).
+* **Nota Windows:** per collegare Python a SuperCollider via MIDI serve una porta MIDI virtuale loopback (es. **loopMIDI**). Crea una porta in loopMIDI, selezionala nel menu a tendina della GUI e avvia `audio_visual/music.scd`.
+* Per rigenerare offline nuovi file MIDI con il Multitrack Music Transformer (richiede i pesi scaricati in `mmt_pretrained/` e il repo `mmt/`), usa `mood_midi/mood_mmt_generator.py`.
+
+---
+
+## 6. Verifica e Stress-Test
+
+Prima di una sessione dal vivo o dopo modifiche al codice, esegui lo stress-test end-to-end (~17 secondi), che verifica riposo, blink `180 uV` + flatline (*Sample-and-Hold*), focus e disconnessione/riconnessione LSL:
+
+```bash
+python -m tests.stress_test_realtime
+```
+
+---
+
+## 7. Mappa dei Messaggi OSC Trasmessi
 
 | Indirizzo OSC | Frequenza | Range | Significato |
 | :--- | :---: | :---: | :--- |
@@ -146,3 +207,34 @@ python -m tools.osc_monitor --port 9000
 | `/eeg/states/arousal` | `4 Hz` | `[0.0, 1.0]` | Attivazione / energia emotiva interiore (REVE + DEAP) |
 | `/eeg/state` | `4 Hz` | `[pos, neg, neu]` | Vettore retrocompatibile a 3 stati per SuperCollider / Processing |
 | `/eeg/label` | `4 Hz` | `"POS"/"NEG"/"NEU"` | Etichetta dominante retrocompatibile |
+
+---
+
+## 8. Addestramento da Zero delle Task Head (Opzionale / Avanzato)
+
+Questa sezione serve solo se vuoi ri-addestrare `FocusRestHead` e `AffectiveRegressionHead` (ad esempio per generare i checkpoint a **4 canali** per Muse 2). I checkpoint `8ch` sono già pronti in `checkpoints/`.
+
+### A. Scaricare i Dataset
+1. **EEGMAT (PhysioNet — Download automatico via terminale):**
+   Scarica i 36 soggetti (`Subject00` – `Subject35`, file `*_1.edf` riposo e `*_2.edf` compito mentale):
+   ```bash
+   mkdir -p data/eegmat
+   wget -r -N -c -np -nH --cut-dirs=4 -A "*.edf" \
+     https://physionet.org/files/eegmat/1.0.0/ -P data/eegmat/
+   ```
+2. **DEAP (Queen Mary University of London — Registrazione gratuita):**
+   * Scarica `data_preprocessed_python.zip` dal portale ufficiale DEAP.
+   * Estrai i 32 file **`s01.dat` – `s32.dat`** in `data/deap/`.
+
+### B. Preprocessing e Training (LOSO)
+```bash
+# Montaggio 8 canali
+python -m training.prepare_deap --raw-dir data/deap --montage 8ch
+python -m training.prepare_eegmat --raw-dir data/eegmat --montage 8ch
+python -m training.train_heads --montage 8ch
+
+# Montaggio 4 canali (Muse 2: AF7, AF8, TP9, TP10)
+python -m training.prepare_deap --raw-dir data/deap --montage 4ch
+python -m training.prepare_eegmat --raw-dir data/eegmat --montage 4ch
+python -m training.train_heads --montage 4ch
+```

@@ -1,8 +1,9 @@
 """Selettore grafico di Mood -> invia il file MIDI del mood a SuperCollider via MIDI.
 
-Legge il file MIDI corrispondente al mood selezionato (`<mood>.mid` oppure
-`mood_bank/<mood>_*.mid`) e invia ogni nota in tempo reale via MIDI (`mido` +
-`python-rtmidi`) mappandola sui 4 canali attesi da `core/src/music.scd`:
+Legge il file MIDI corrispondente al mood selezionato (`mood_midi/assets/<mood>.mid`
+oppure `mood_midi/assets/mood_bank/<mood>_*.mid`) e invia ogni nota in tempo reale
+via MIDI (`mido` + `python-rtmidi`) mappandola sui 4 canali attesi da
+`audio_visual/music.scd`:
   - Canale 0: Sub Bass (\neuroSub)
   - Canale 1: Pad Accordi (\neuroPad)
   - Canale 2: Lead Melodia (\neuroLead)
@@ -15,10 +16,10 @@ sia cambio automatico ciclico ogni 15 secondi.
 Nota per Windows:
   SuperCollider riceve MIDI tramite una porta MIDI virtuale loopback (es. loopMIDI).
   Crea una porta in loopMIDI, selezionala nel menu a tendina (o premi "Aggiorna")
-  e avvia `core/src/music.scd` in SuperCollider.
+  e avvia `audio_visual/music.scd` in SuperCollider.
 
 Avvio:
-    .venv\\Scripts\\python.exe mood_selector_gui.py
+    .venv\\Scripts\\python.exe mood_midi\\mood_selector_gui.py
 """
 
 import argparse
@@ -34,7 +35,7 @@ import mido
 import pretty_midi
 from pythonosc.udp_client import SimpleUDPClient
 
-ROOT_DIR = Path(__file__).resolve().parent
+DEFAULT_MIDI_DIR = Path(__file__).resolve().parent / "assets"
 
 
 @dataclass(frozen=True)
@@ -106,7 +107,7 @@ MOOD_STYLES: dict[str, tuple[str, str]] = {
 
 
 def map_instrument_to_sc_channel(inst: pretty_midi.Instrument, pitch: int) -> int:
-    """Mappa gli strumenti GM sui 4 canali di core/src/music.scd (0=Sub, 1=Pad, 2=Lead, 9=Perc)."""
+    """Mappa gli strumenti GM sui 4 canali di audio_visual/music.scd (0=Sub, 1=Pad, 2=Lead, 9=Perc)."""
     if inst.is_drum:
         return 9
     prog = int(inst.program)
@@ -138,7 +139,7 @@ def load_midi_events(midi_path: Path) -> tuple[list[tuple[float, int, int, int, 
 
 
 def resolve_midi_file(mood_name: str, midi_dir: Path) -> Path:
-    """Cerca `<mood>.mid` nella root oppure `mood_bank/<mood>_*.mid`."""
+    """Cerca `<mood>.mid` oppure `mood_bank/<mood>_*.mid` dentro `midi_dir`."""
     direct = midi_dir / STATIC_MOODS[mood_name].midi_filename
     if direct.exists():
         return direct
@@ -672,7 +673,7 @@ class MoodSelectorApp:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Selettore Mood MIDI -> SuperCollider")
-    parser.add_argument("--midi-dir", type=str, default=str(ROOT_DIR))
+    parser.add_argument("--midi-dir", type=str, default=str(DEFAULT_MIDI_DIR))
     parser.add_argument("--sc-ip", type=str, default="127.0.0.1")
     parser.add_argument("--sc-port", type=int, default=57120)
     parser.add_argument("--interval", type=float, default=15.0)

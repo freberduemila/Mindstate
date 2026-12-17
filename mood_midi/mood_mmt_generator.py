@@ -458,19 +458,22 @@ if __name__ == "__main__":
     ckpts = find_checkpoints(MODEL_ROOT)
     mmt = load_mmt(ckpts[0])
 
+    assets_dir = pathlib.Path(__file__).resolve().parent / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+
     # 4) Make one song and listen
-    pm, info = make_song(mmt, "happy", bars=4, out_path="sad.mid", seq_len=256, drums=False)
+    pm, info = make_song(mmt, "happy", bars=4, out_path=str(assets_dir / "sad.mid"), seq_len=256, drums=False)
     print(info)
     play(pm)
 
     # 5) Try every mood (slow: roughly n_candidates x time-per-sample each)
     for mood in MOODS:
-        pm, info = make_song(mmt, mood, bars=16, n_candidates=3, out_path=f"{mood}.mid")
+        pm, info = make_song(mmt, mood, bars=16, n_candidates=3, out_path=str(assets_dir / f"{mood}.mid"))
         print(mood.upper(), info)
         play(pm)
 
     # 6) Build a bank (start small: per_mood=3 means ~3 songs x 3-12 samples x 7 moods)
-    bank = build_bank(mmt, per_mood=3, out_dir="mood_bank", bars=16)
+    bank = build_bank(mmt, per_mood=3, out_dir=str(assets_dir / "mood_bank"), bars=16)
 
     # 7) At runtime: smoothed camera mood -> a pre-generated MIDI file
     mood_label = "happy"                       # <- from your emotion model

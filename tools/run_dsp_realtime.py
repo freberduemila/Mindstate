@@ -1,6 +1,14 @@
+import sys
 import time
 import argparse
+from pathlib import Path
+
 import yaml
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
 from bridge.osc_sender import NeuroOSCSender
 from processing.ring_buffer import CircularEEGBuffer, LSLReceiverThread
 from processing.filters import CausalEEGConditioner
@@ -11,8 +19,8 @@ from processing.dsp_features import DSPFeatureExtractor
 def main():
     parser = argparse.ArgumentParser(description="NeuroSoundscape Real-Time DSP Engine (Milestone 2)")
     parser.add_argument("--montage", choices=["4ch", "8ch"], default="8ch")
-    parser.add_argument("--config", type=str, default="config/pipeline_params.yaml")
-    parser.add_argument("--osc-config", type=str, default="config/osc_mapping.yaml")
+    parser.add_argument("--config", type=str, default=str(ROOT_DIR / "config" / "pipeline_params.yaml"))
+    parser.add_argument("--osc-config", type=str, default=str(ROOT_DIR / "config" / "osc_mapping.yaml"))
     parser.add_argument("--verbose", action="store_true", help="Print live band powers & quality")
     args = parser.parse_args()
 
