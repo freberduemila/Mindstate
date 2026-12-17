@@ -16,3 +16,7 @@ __pycache__/
 .vscode/
 .idea/
 .DS_Store
+
+# MMT external repo & pretrained weights (large binary files)
+mmt/
+mmt_pretrained/

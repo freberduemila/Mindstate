@@ -1,136 +1,375 @@
 (
 s.waitForBoot({
-    // Pulisce eventuali istanze precedenti se rilanci il blocco
-    if(~pad.notNil) { ~pad.free };
-    if(~melody.notNil) { ~melody.stop };
 
-    // 1. PAD CONTINUO MULTI-STRATO
-    SynthDef(\eegPad, { |pos = 0.3, neg = 0.3, neu = 0.4, masterAmp = 0.35|
-        var p = pos.lag(0.4);
-        var n = neg.lag(0.4);
-        var u = neu.lag(0.4);
+	// =========================================================================
+	// 1. STATO GLOBALE EEG (aggiornato via OSC da main_realtime.py su porta 57120)
+	// =========================================================================
+	~eeg = (
+		quality: 1.0,
+		delta: 0.2, theta: 0.3, alpha: 0.5, beta: 0.3, gamma: 0.2,
+		faa: 0.0, tbr: 0.5,
+		focus: 0.3, valence: 0.5, arousal: 0.5,
+		label: "NEU"
+	);
 
-        var root = 130.81; // Do3 (udibile bene anche su casse laptop)
-        var detune = n.linlin(0, 1, 0.003, 0.035);
-        var sub, neuLayer, posLayer, negLayer, sig;
-        var cutoff, rq, pulse, drive, wet, delMix;
+	// Bus audio e bus di controllo per modulazione continua senza click
+	~fxBus = Bus.audio(s, 2);
+	~ctrlBus = (
+		valence: Bus.control(s, 1).set(0.5),
+		arousal: Bus.control(s, 1).set(0.5),
+		focus:   Bus.control(s, 1).set(0.3),
+		tbr:     Bus.control(s, 1).set(0.5),
+		faa:     Bus.control(s, 1).set(0.0),
+		theta:   Bus.control(s, 1).set(0.3),
+		alpha:   Bus.control(s, 1).set(0.5),
+		beta:    Bus.control(s, 1).set(0.3),
+		gamma:   Bus.control(s, 1).set(0.2)
+	);
 
-        // Fondamenta: sub-basso costante
-        sub = SinOsc.ar(root * 0.5) * 0.30;
+	// =========================================================================
+	// 2. SYNTHDEF DEI 4 STRUMENTI + CATENA EFFETTI MASTER
+	// =========================================================================
 
-        // Strato NEUTRO: quinte aperte e ottave morbide
-        neuLayer = Splay.ar(
-            SinOsc.ar(root * [1, 1.5, 2.0]) * 0.30
-        ) * (u + 0.2);
+	// --- STRUMENTO 1: SUB BASS (Canale MIDI 0) ---
+	SynthDef(\neuroSub, {
+		|out=0, freq=55, amp=0.5, gate=1,
+		atk=0.02, dec=0.35, sus=0.75, rel=0.45,
+		arousalBus=0, thetaBus=0, valenceBus=0|
 
-        // Strato POSITIVO: accordo maggiore con leggero chorus stereo
-        posLayer = Splay.ar(
-            Saw.ar(root * [1, 1.25, 1.5, 2.0] * LFNoise1.kr(0.3!4).range(0.997, 1.003))
-        ) * (p * 0.35);
+		var arousal = In.kr(arousalBus, 1);
+		var theta   = In.kr(thetaBus, 1);
+		var valence = In.kr(valenceBus, 1);
 
-        // Strato NEGATIVO: tensioni (2a minore, tritono) con pitch instabile
-        negLayer = Splay.ar(
-            VarSaw.ar(
-                root * [0.5, 1, 1.06, 1.414] * LFNoise2.kr(2.5!4).range(1 - detune, 1 + detune),
-                0, 0.3
-            )
-        ) * (n * 0.40);
+		var env = EnvGen.kr(Env.adsr(atk, dec, sus, rel), gate, doneAction: 2);
+		var sub = SinOsc.ar(freq) + (0.25 * LFTri.ar(freq * 2));
+		// Distorsione armonica calda legata a Theta e bassa Valence
+		var drive = 1.0 + (theta * 2.5) + ((1.0 - valence) * 1.5);
+		var sig = (sub * drive).tanh;
+		sig = LPF.ar(sig, LinExp.kr(arousal, 0, 1, 90, 260));
 
-        sig = (sub ! 2) + neuLayer + posLayer + negLayer;
+		Out.ar(out, Pan2.ar(sig * env * amp * (0.6 + (0.4 * arousal)), 0));
+	}).add;
 
-        // Filtro dinamico: POS apre la luminosità, NEG stringe la risonanza
-        cutoff = (p.linexp(0, 1, 450, 4800) + (n * 550)).clip(120, 8000);
-        rq = n.linlin(0, 1, 0.55, 0.18);
-        sig = RLPF.ar(sig, cutoff, rq);
+	// --- STRUMENTO 2: PAD ACCORDI (Canale MIDI 1) ---
+	SynthDef(\neuroPad, {
+		|out=0, freq=220, amp=0.35, gate=1,
+		arousalBus=0, valenceBus=0, focusBus=0, tbrBus=0, faaBus=0, alphaBus=0, gammaBus=0|
 
-        // Pulsazione ritmica guidata da NEG
-        pulse = SinOsc.kr(n.linlin(0, 1, 0.2, 5.5)).range(1 - (n * 0.45), 1);
-        sig = sig * pulse;
+		var arousal = In.kr(arousalBus, 1);
+		var valence = In.kr(valenceBus, 1);
+		var focus   = In.kr(focusBus, 1);
+		var tbr     = In.kr(tbrBus, 1); // Alto = Theta (caldo), Basso = Beta (brillante)
+		var faa     = In.kr(faaBus, 1);
+		var alpha   = In.kr(alphaBus, 1);
+		var gamma   = In.kr(gammaBus, 1);
 
-        // Saturazione calda guidata da NEG
-        drive = n.linlin(0, 1, 1.0, 3.8);
-        sig = (sig * drive).tanh / drive.sqrt;
+		// ADSR dinamico: Attack più lento se calmo, Release più lungo se Valence alta
+		var atk = LinLin.kr(arousal, 0, 1, 1.4, 0.25);
+		var rel = LinLin.kr(valence, 0, 1, 1.2, 3.2);
+		var env = EnvGen.kr(Env.adsr(atk, 0.8, 0.8, rel), gate, doneAction: 2);
 
-        // Delay stereo guidato da NEU e POS
-        delMix = (u * 0.5) + (p * 0.25);
-        wet = CombC.ar(sig, 1.0, [0.32, 0.47], u.linlin(0, 1, 0.4, 3.5));
-        sig = sig + (wet * delMix * 0.45);
+		// Texture musicale controllata da TBR (morphing tra triangolare morbida e saw ricca)
+		var detune = [0.996, 1.0, 1.004];
+		var warmOsc   = Mix(LFTri.ar(freq * detune));
+		var brightOsc = Mix(Saw.ar(freq * detune));
+		var osc = XFade2.ar(brightOsc, warmOsc, LinLin.kr(tbr, 0, 1, -0.8, 0.8));
 
-        // Riverbero stereo guidato da NEU
-        sig = FreeVerb2.ar(
-            sig[0], sig[1],
-            mix: u.linlin(0, 1, 0.2, 0.78),
-            room: u.linlin(0, 1, 0.45, 0.92),
-            damp: 0.4
-        );
+		// Filtro passa-basso modulato da FAA (emisfero sx attivo = più aperto) e Alpha
+		var cutoff = LinExp.kr((faa * 0.5) + 0.5, 0, 1, 450, 3800) * (0.7 + (0.5 * alpha));
+		var sig = RLPF.ar(osc, cutoff.clip(200, 6000), 0.35);
 
-        // Limiter finale di sicurezza anti-clipping
-        Out.ar(0, Limiter.ar(sig * masterAmp, 0.85));
-    }).add;
+		// Gate ritmico sottile attivato ad alto Focus / Gamma
+		var pulseRate = LinLin.kr(focus, 0, 1, 2.0, 8.0);
+		var gateDepth = LinLin.kr(focus * gamma, 0, 0.5, 0.0, 0.65).clip(0, 0.65);
+		var gateLFO = 1.0 - (gateDepth * LFPulse.kr(pulseRate, 0, 0.5));
 
-    // 2. VOCE MELODICA GENERATIVA (note singole auto-terminanti)
-    SynthDef(\eegVoice, { |freq = 261.63, amp = 0.12, dur = 0.8, bright = 0.5, pan = 0|
-        var env = EnvGen.kr(Env.perc(0.02, dur, 1, -4), doneAction: 2);
-        var sig = (SinOsc.ar(freq) * 0.6) + (Saw.ar(freq * 1.003) * 0.4 * bright);
-        sig = RLPF.ar(sig, (freq * bright.linexp(0, 1, 1.5, 7.5)).clip(150, 9000), 0.4);
-        sig = Pan2.ar(sig * env * amp, pan);
-        Out.ar(0, sig);
-    }).add;
+		Out.ar(out, Splay.ar(sig * env * gateLFO * amp * 0.45));
+	}).add;
 
-    s.sync;
+	// --- STRUMENTO 3: LEAD MELODIA (Canale MIDI 2) ---
+	SynthDef(\neuroLead, {
+		|out=0, freq=440, amp=0.4, gate=1,
+		focusBus=0, valenceBus=0, arousalBus=0, thetaBus=0, betaBus=0|
 
-    // Stato globale iniziale
-    ~pos = 0.3;
-    ~neg = 0.3;
-    ~neu = 0.4;
+		var focus   = In.kr(focusBus, 1);
+		var valence = In.kr(valenceBus, 1);
+		var arousal = In.kr(arousalBus, 1);
+		var theta   = In.kr(thetaBus, 1);
+		var beta    = In.kr(betaBus, 1);
 
-    // Avvio del Pad
-    ~pad = Synth(\eegPad, [\pos, ~pos, \neg, ~neg, \neu, ~neu]);
+		// ADSR: alto Focus rende l'articolazione più definita e asciutta
+		var atk = LinLin.kr(focus, 0, 1, 0.04, 0.008);
+		var rel = LinLin.kr(focus, 0, 1, 0.65, 0.18);
+		var env = EnvGen.kr(Env.adsr(atk, 0.25, 0.6, rel), gate, doneAction: 2);
 
-    // 3. ROUTINE MELODICA REATTIVA
-    ~melody = Routine({
-        var note, waitTime, scale;
-        loop {
-            // Sceglie la scala in base allo stato dominante
-            if ((~pos >= ~neg) && (~pos >= ~neu)) {
-                scale = [60, 62, 64, 66, 67, 71, 72, 76]; // Do Lidio (luminoso)
-            } {
-                if ((~neg >= ~pos) && (~neg >= ~neu)) {
-                    scale = [48, 49, 51, 54, 55, 56, 60]; // Do Frigio/Teso (scuro)
-                } {
-                    scale = [60, 62, 67, 72, 74, 79];     // Do Sus2 (sospeso/neutro)
-                };
-            };
+		var vibrato = SinOsc.kr(5.2, 0, LinLin.kr(valence, 0, 1, 0.002, 0.012) * freq);
+		var modIndex = LinLin.kr(arousal + beta, 0, 2, 0.5, 3.5);
+		var mod = SinOsc.ar(freq * 2.0, 0, freq * modIndex);
+		var car = SinOsc.ar(freq + vibrato + mod) + (0.3 * Pulse.ar(freq, 0.4));
 
-            note = scale.choose.midicps;
+		// Leggera distorsione espressiva legata a Theta ed emozioni negative
+		var dist = 1.0 + (theta * 1.8) + ((1.0 - valence) * 2.0);
+		var sig = (car * dist).tanh;
+		sig = RLPF.ar(sig, LinExp.kr(valence, 0, 1, 900, 4800), 0.4);
 
-            Synth(\eegVoice, [
-                \freq,   note,
-                \amp,    0.11,
-                \dur,    ~neu.linlin(0, 1, 0.35, 1.8),
-                \bright, ~pos.clip(0.1, 1.0),
-                \pan,    rrand(-0.65, 0.65)
-            ]);
+		Out.ar(out, Pan2.ar(sig * env * amp * 0.5, SinOsc.kr(0.3, 0, 0.3)));
+	}).add;
 
-            // Ritmo più denso con NEG/POS, più lento e arioso con NEU
-            waitTime = ~neu.linlin(0, 1, 0.38, 0.99) * [0.5, 1.0, 1.5].choose;
-            waitTime.wait;
-        };
-    }).play;
+	// --- STRUMENTO 4: PERCUSSIONI CINESI / LEGNETTI (Canale MIDI 9) ---
+	SynthDef(\neuroChinesePerc, {
+		|out=0, midiNote=60, amp=0.5,
+		valenceBus=0, arousalBus=0, focusBus=0|
 
-    "Listening for /eeg/state on port %".format(NetAddr.langPort).postln;
+		var valence = In.kr(valenceBus, 1);
+		var arousal = In.kr(arousalBus, 1);
+		var focus   = In.kr(focusBus, 1);
 
-    // 4. LISTENER OSC
-    OSCdef(\eegReceiver, { |msg|
-        ~pos = msg[1].clip(0, 1);
-        ~neg = msg[2].clip(0, 1);
-        ~neu = msg[3].clip(0, 1);
+		// Mappa la nota MIDI su registro grave (gong/tom) o acuto (legnetti/woodblock)
+		var isWood = (midiNote >= 40).asInteger;
+		var baseFreq = Select.kr(isWood, [
+			midiNote.midicps * 1.5,          // Gong / Tamburo cinese grave
+			LinExp.kr(midiNote, 40, 84, 520, 1450) // Legnetti / Temple Block acuti
+		]);
 
-        ~pad.set(\pos, ~pos, \neg, ~neg, \neu, ~neu);
+		// Decay secco per legnetti, più risonante con alta Valence
+		var decTime = Select.kr(isWood, [
+			LinLin.kr(valence, 0, 1, 0.35, 1.1),
+			LinLin.kr(focus,   0, 1, 0.14, 0.045)
+		]);
 
-        ("POS: % | NEG: % | NEU: %".format(
-            ~pos.round(0.01), ~neg.round(0.01), ~neu.round(0.01)
-        )).postln;
-    }, '/eeg/state');
+		var exciter = Impulse.ar(0) + (WhiteNoise.ar * EnvGen.ar(Env.perc(0.001, 0.008)));
+		// Modi risonanti inarmonici tipici di legno duro e bronzo
+		var freqs = baseFreq * [1.0, 1.58, 2.24, 2.91];
+		var amps  = [1.0, 0.6, 0.35, 0.2];
+		var rings = decTime * [1.0, 0.7, 0.45, 0.3];
+
+		var sig = DynKlank.ar(`[freqs, amps, rings], exciter * 0.25);
+		var env = EnvGen.ar(Env.perc(0.001, decTime * 1.3), doneAction: 2);
+		sig = HPF.ar(sig, 140).tanh;
+
+		Out.ar(out, Pan2.ar(sig * env * amp * (0.6 + (0.4 * arousal)), Rand(-0.45, 0.45)));
+	}).add;
+
+	// --- EFFETTI MASTER: DELAY (Arousal) + RIVERBERO (Valence) + GAIN (Arousal) ---
+	SynthDef(\neuroMasterFX, {
+		|inBus=0, out=0, valenceBus=0, arousalBus=0, betaBus=0|
+		var dry     = In.ar(inBus, 2);
+		var valence = In.kr(valenceBus, 1).lag(0.3);
+		var arousal = In.kr(arousalBus, 1).lag(0.3);
+		var beta    = In.kr(betaBus, 1).lag(0.3);
+
+		// Delay direttamente proporzionale ad Arousal
+		var delayTime = LinLin.kr(arousal, 0, 1, 0.42, 0.16);
+		var delayFb   = LinLin.kr(arousal, 0, 1, 0.15, 0.55);
+		var delayWet  = LinLin.kr(arousal, 0, 1, 0.05, 0.38);
+		var delayed   = CombC.ar(dry, 1.0, delayTime, delayFb * 2.5);
+		var postDelay = dry + (delayed * delayWet);
+
+		// Riverbero aumenta con l'aumentare della Valence
+		var revMix  = LinLin.kr(valence, 0, 1, 0.12, 0.62);
+		var revRoom = LinLin.kr(valence, 0, 1, 0.35, 0.90);
+		var revDamp = LinLin.kr(valence, 0, 1, 0.75, 0.20);
+		var wet     = FreeVerb2.ar(postDelay[0], postDelay[1], revMix, revRoom, revDamp);
+
+		// Gain modulato da Arousal e Beta con limiter di sicurezza
+		var masterGain = LinLin.kr((arousal * 0.7) + (beta * 0.3), 0, 1, 0.65, 1.15);
+		Out.ar(out, Limiter.ar(wet * masterGain, 0.92));
+	}).add;
+
+	s.sync;
+
+	// Avvia il bus effetti master
+	~masterFX = Synth(\neuroMasterFX, [
+		\inBus, ~fxBus,
+		\valenceBus, ~ctrlBus[\valence],
+		\arousalBus, ~ctrlBus[\arousal],
+		\betaBus,    ~ctrlBus[\beta]
+	]);
+
+	// =========================================================================
+	// 3. RICEZIONE OSC DA PYTHON EEG (main_realtime.py -> porta 57120)
+	// =========================================================================
+	~bindEEG = { |key, oscPath|
+		OSCdef(("eeg_" ++ key).asSymbol, { |msg|
+			var val = msg[1].asFloat;
+			~eeg[key] = val;
+			if(~ctrlBus[key].notNil) { ~ctrlBus[key].set(val) };
+		}, oscPath, recvPort: 57120);
+	};
+
+	~bindEEG.(\quality, '/eeg/status/quality');
+	~bindEEG.(\delta,   '/eeg/bands/delta');
+	~bindEEG.(\theta,   '/eeg/bands/theta');
+	~bindEEG.(\alpha,   '/eeg/bands/alpha');
+	~bindEEG.(\beta,    '/eeg/bands/beta');
+	~bindEEG.(\gamma,   '/eeg/bands/gamma');
+	~bindEEG.(\faa,     '/eeg/indices/faa');
+	~bindEEG.(\tbr,     '/eeg/indices/tbr');
+	~bindEEG.(\focus,   '/eeg/states/focus');
+	~bindEEG.(\valence, '/eeg/states/valence');
+	~bindEEG.(\arousal, '/eeg/states/arousal');
+
+	OSCdef(\eeg_label, { |msg|
+		~eeg[\label] = msg[1].asString;
+	}, '/eeg/label', recvPort: 57120);
+
+	// =========================================================================
+	// 4. RICEZIONE MIDI DAL CODICE PYTHON MMT (Accordi, Melodie, Sub, Percussioni)
+	// =========================================================================
+	MIDIClient.init;
+	MIDIIn.connectAll;
+
+	// Tabelle voci polifoniche per chiudere correttamente le note su noteOff
+	~voices = Array.fill(16, { IdentityDictionary.new });
+
+	MIDIdef.noteOn(\mmtNoteOn, { |vel, num, chan, src|
+		var amp = (vel / 127.0).linlin(0, 1, 0.1, 0.85);
+		var synth;
+
+		// Se esisteva già una nota uguale attiva su quel canale, chiudila
+		if(~voices[chan][num].notNil) {
+			~voices[chan][num].set(\gate, 0);
+		};
+
+		case
+		// Canale 0 (o note gravi < 45): Sub Bass
+		{ chan == 0 or: { (chan != 9) and: { num < 45 } } } {
+			synth = Synth(\neuroSub, [
+				\out, ~fxBus, \freq, num.midicps, \amp, amp,
+				\arousalBus, ~ctrlBus[\arousal],
+				\thetaBus,   ~ctrlBus[\theta],
+				\valenceBus, ~ctrlBus[\valence]
+			]);
+			~voices[chan][num] = synth;
+		}
+		// Canale 1: Pad Accordi
+		{ chan == 1 } {
+			synth = Synth(\neuroPad, [
+				\out, ~fxBus, \freq, num.midicps, \amp, amp,
+				\arousalBus, ~ctrlBus[\arousal],
+				\valenceBus, ~ctrlBus[\valence],
+				\focusBus,   ~ctrlBus[\focus],
+				\tbrBus,     ~ctrlBus[\tbr],
+				\faaBus,     ~ctrlBus[\faa],
+				\alphaBus,   ~ctrlBus[\alpha],
+				\gammaBus,   ~ctrlBus[\gamma]
+			]);
+			~voices[chan][num] = synth;
+		}
+		// Canale 9: Percussioni cinesi e legnetti
+		{ chan == 9 } {
+			Synth(\neuroChinesePerc, [
+				\out, ~fxBus, \midiNote, num, \amp, amp,
+				\valenceBus, ~ctrlBus[\valence],
+				\arousalBus, ~ctrlBus[\arousal],
+				\focusBus,   ~ctrlBus[\focus]
+			]);
+		}
+		// Canale 2 (e altri canali melodici): Lead Melodia
+		{
+			synth = Synth(\neuroLead, [
+				\out, ~fxBus, \freq, num.midicps, \amp, amp,
+				\focusBus,   ~ctrlBus[\focus],
+				\valenceBus, ~ctrlBus[\valence],
+				\arousalBus, ~ctrlBus[\arousal],
+				\thetaBus,   ~ctrlBus[\theta],
+				\betaBus,    ~ctrlBus[\beta]
+			]);
+			~voices[chan][num] = synth;
+		};
+	});
+
+	MIDIdef.noteOff(\mmtNoteOff, { |vel, num, chan, src|
+		if(~voices[chan][num].notNil) {
+			~voices[chan][num].set(\gate, 0);
+			~voices[chan][num] = nil;
+		};
+	});
+
+	"[NeuroSoundscape SC] 4 Strumenti + OSC (57120) + MIDI MMT pronti!".postln;
 });
+
+// =========================================================================
+// 5. SEQUENCER INTERNO DI TEST (suona subito con EEG, senza bisogno del MIDI)
+// =========================================================================
+~testLoop = Routine({
+	var chords = [
+		[45, 57, 60, 64, 67], // Am7
+		[41, 53, 57, 60, 64], // Fmaj7
+		[48, 55, 60, 64, 67], // C
+		[43, 55, 59, 62, 67]  // G
+	];
+	var melodyNotes = [69, 72, 74, 76, 79, 81];
+	var step = 0;
+
+	inf.do {
+		var focus = ~eeg[\focus].clip(0, 1);
+		var arousal = ~eeg[\arousal].clip(0, 1);
+		var beatDur = focus.linlin(0, 1, 0.55, 0.30); // Tempo guidato da Focus
+		var chord = chords[(step div: 8) % chords.size];
+
+		// Ogni 8 step: cambia accordo sul Pad e nota sul Sub
+		if (step % 8 == 0) {
+			if (~testSub.notNil) { ~testSub.set(\gate, 0) };
+			if (~testPad.notNil) { ~testPad.do(_.set(\gate, 0)) };
+
+			~testSub = Synth(\neuroSub, [
+				\out, ~fxBus, \freq, (chord[0] - 12).midicps, \amp, 0.45,
+				\arousalBus, ~ctrlBus[\arousal],
+				\thetaBus,   ~ctrlBus[\theta],
+				\valenceBus, ~ctrlBus[\valence]
+			]);
+
+			~testPad = chord[1..].collect { |n|
+				Synth(\neuroPad, [
+					\out, ~fxBus, \freq, n.midicps, \amp, 0.25,
+					\arousalBus, ~ctrlBus[\arousal],
+					\valenceBus, ~ctrlBus[\valence],
+					\focusBus,   ~ctrlBus[\focus],
+					\tbrBus,     ~ctrlBus[\tbr],
+					\faaBus,     ~ctrlBus[\faa],
+					\alphaBus,   ~ctrlBus[\alpha],
+					\gammaBus,   ~ctrlBus[\gamma]
+				]);
+			};
+		};
+
+		// Melodia sul Lead (più densa quando Arousal è alta)
+		if ( (step % 2 == 0) and: { (0.35 + (arousal * 0.55)).coin } ) {
+			var mNote = melodyNotes.choose;
+			var lead = Synth(\neuroLead, [
+				\out, ~fxBus, \freq, mNote.midicps, \amp, 0.28,
+				\focusBus,   ~ctrlBus[\focus],
+				\valenceBus, ~ctrlBus[\valence],
+				\arousalBus, ~ctrlBus[\arousal],
+				\thetaBus,   ~ctrlBus[\theta],
+				\betaBus,    ~ctrlBus[\beta]
+			]);
+			SystemClock.sched(beatDur * 1.4, { lead.set(\gate, 0); nil });
+		};
+
+		// Percussioni cinesi / legnetti
+		if (step % 4 == 0) {
+			Synth(\neuroChinesePerc, [
+				\out, ~fxBus, \midiNote, 36, \amp, 0.35, // Gong / Tom grave
+				\valenceBus, ~ctrlBus[\valence],
+				\arousalBus, ~ctrlBus[\arousal],
+				\focusBus,   ~ctrlBus[\focus]
+			]);
+		};
+		if (step % 2 == 1) {
+			Synth(\neuroChinesePerc, [
+				\out, ~fxBus, \midiNote, [62, 67, 72].choose, \amp, 0.22, // Legnetti
+				\valenceBus, ~ctrlBus[\valence],
+				\arousalBus, ~ctrlBus[\arousal],
+				\focusBus,   ~ctrlBus[\focus]
+			]);
+		};
+
+		step = step + 1;
+		beatDur.wait;
+	};
+}).play;
+
+"[NeuroSoundscape SC] 4 Strumenti + OSC (57120) + Loop di Test AVVIATI!".postln;
 )

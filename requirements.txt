@@ -10,3 +10,5 @@ torch>=2.1.0
 transformers>=4.40.0
 huggingface-hub>=0.23.0
 einops>=0.7.0
+x-transformers==0.25.9
+pretty_midi>=0.2.10
