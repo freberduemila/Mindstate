@@ -54,9 +54,9 @@ void intestazione() {
   color acc = stato.colore;
   noStroke();
   fill(7, 10, 16);
-  rect(0, 0, width, 40);
+  rect(0, 0, DW, 40);
   stroke(acc, 120);
-  line(0, 40, width, 40);
+  line(0, 40, DW, 40);
 
   textAlign(LEFT, CENTER);
   textSize(22);
@@ -70,11 +70,11 @@ void intestazione() {
   boolean lampo = (millis() / 500) % 2 == 0;
   noStroke();
   fill(255, 40, 60, lampo ? 255 : 50);
-  ellipse(width / 2 - 150, 20, 10, 10);
+  ellipse(DW / 2 - 150, 20, 10, 10);
   fill(235);
   textSize(16);
   textAlign(CENTER, CENTER);
-  text("REC  " + stato.timestamp(), width / 2, 19);
+  text("REC  " + stato.timestamp(), DW / 2, 19);
 
   // a destra: collegamento, qualita', fps
   boolean ok = stato.quality > 0.5;
@@ -84,7 +84,7 @@ void intestazione() {
   fill(ok && !nessunDato ? acc : color(255, 40, 60));
   textSize(13);
   textAlign(RIGHT, CENTER);
-  text(linea + "   Q " + nf(stato.quality, 1, 2) + "   " + nf(frameRate, 2, 0) + " FPS", width - 16, 20);
+  text(linea + "   Q " + nf(stato.quality, 1, 2) + "   " + nf(frameRate, 2, 0) + " FPS", DW - 16, 20);
 }
 
 // mirino a parentesi angolari, tipo inquadratura di una telecamera

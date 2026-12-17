@@ -14,7 +14,7 @@
 
 class Webcam {
   final int PW = 83, PH = 68;                 // risoluzione "bassa" della webcam filtrata
-  PImage piccola = createImage(PW, PH, RGB);  // la camera rimpicciolita
+  PGraphics piccola;                          // la camera rimpicciolita (creata al primo uso)
   PGraphics schermo;                          // immagine finale, grande quanto la finestra
   PGraphics rumore = createGraphics(110, 90); // per il feed simulato
   boolean mostraMesh = false;                 // tasto M
@@ -59,13 +59,18 @@ class Webcam {
     int W = (int) w, H = (int) h;
     if (schermo == null || schermo.width != W || schermo.height != H) schermo = createGraphics(W, H);
 
-    // 1. ritaglio la parte centrale della camera con le proporzioni della finestra e la rimpicciolisco
-    cam.loadPixels();
-    float proporzione = w / h;
-    int srcW = min(cam.width, (int) (cam.height * proporzione));
-    int srcX = (cam.width - srcW) / 2;
-    piccola.copy(cam, srcX, 0, srcW, cam.height, 0, 0, PW, PH);
-    piccola.loadPixels();
+    // 1. disegno la camera su un foglio piccolo DENTRO la scheda video (li' arrivano i fotogrammi),
+    //    gia' rimpicciolita, centrata e specchiata; poi ne leggo i pixel
+    if (piccola == null) piccola = createGraphics(PW, PH, P2D);
+    float k = max((float) PW / cam.width, (float) PH / cam.height);   // riempie tutto, taglia i bordi
+    piccola.beginDraw();
+    piccola.background(0);
+    piccola.translate(PW, 0);
+    piccola.scale(-1, 1);            // specchio: ti vedi come in uno specchio
+    piccola.imageMode(CENTER);
+    piccola.image(cam, PW / 2.0, PH / 2.0, cam.width * k, cam.height * k);
+    piccola.endDraw();
+    piccola.loadPixels();            // copia i pixel dalla scheda video alla memoria
 
     // colore dei fosfori: verde, con un po' del colore del mood
     color fosforo = lerpColor(color(90, 255, 140), s.colore, 0.3);
@@ -82,7 +87,7 @@ class Webcam {
     for (int py = 0; py < PH; py++) {
       int offset = (glitch && abs(py - rigaGlitch) < 3) ? spostamento : 0;
       for (int px = 0; px < PW; px++) {
-        int sx = constrain(PW - 1 - px + offset, 0, PW - 1);   // specchio + glitch
+        int sx = constrain(px + offset, 0, PW - 1);            // (lo specchio e' gia' fatto) + glitch
         float lum = brightness(piccola.pixels[py * PW + sx]);   // 0..255
 
         lum = constrain((lum - 128) * 1.5 + 128, 0, 255);       // contrasto

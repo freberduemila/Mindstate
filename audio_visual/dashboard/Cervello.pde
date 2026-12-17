@@ -139,14 +139,14 @@ class Cervello {
     g.popMatrix();
 
     g.blendMode(BLEND);
-    g.textSize(11);
+    g.textSize(11 * S);          // il foglio e' alla risoluzione vera: scalo il testo
     g.textAlign(LEFT, CENTER);
     g.noStroke();
     for (int j = 0; j < 8; j++) {
       boolean davanti = lz[j] > -raggio * 0.2;
       g.fill(255, davanti ? 230 : 60);
-      g.rect(lx[j] - 3, ly[j] - 3, 6, 6);
-      g.text(nomi[j] + " " + nf(attivita[j], 1, 2), lx[j] + 7, ly[j]);
+      g.rect(lx[j] - 3 * S, ly[j] - 3 * S, 6 * S, 6 * S);
+      g.text(nomi[j] + " " + nf(attivita[j], 1, 2), lx[j] + 7 * S, ly[j]);
     }
     g.endDraw();
     return g;
