@@ -6,10 +6,11 @@ REM  Mindstate / NeuroSoundscape - Start All Applications (from README.md)
 REM
 REM  Launches:
 REM    1. SuperCollider  (audio_visual\music.scd on UDP 57120)
-REM    2. Processing     (audio_visual\visual\visual.pde on UDP 12000)
-REM    3. Source         (LSL Replayer: synthetic / deap / eegmat, or Slider GUI, or live external LSL)
-REM    4. EEG Engine     (main_realtime.py - skipped in slider mode)
-REM    5. OSC Monitor    (tools.osc_monitor on UDP 9000)
+REM    2. Source         (LSL Replayer: synthetic / deap / eegmat, or Slider GUI, or live external LSL)
+REM    3. EEG Engine     (main_realtime.py - skipped in slider mode)
+REM    4. OSC Monitor    (tools.osc_monitor on UDP 9000)
+REM    5. Webcam Mood    (mood_midi\webcam_mood_local.py -> MIDI to SuperCollider)
+REM    (Optional: Processing via --processing)
 REM
 REM  Optional flags:
 REM    --mode <name>     EEG source: synthetic (default), deap, eegmat, slider, live
@@ -19,9 +20,12 @@ REM    --4ch             Use 4-channel montage instead of 8ch
 REM    --offline         Pass --offline-backbone to main_realtime.py
 REM    --no-calibrate    Set --calibrate-sec 0
 REM    --no-artifacts    Disable --inject-artifacts in synthetic lsl_replayer
-REM    --no-monitor      Do not start OSC Monitor
+REM    --monitor         Also start Matplotlib OSC Monitor (disabled by default to save CPU/RAM)
+REM    --no-monitor      Do not start OSC Monitor (default)
 REM    --no-sc           Do not start SuperCollider
-REM    --no-processing   Do not start Processing
+REM    --no-camera       Do not start Webcam Mood MIDI controller
+REM    --processing      Also start Processing visual sketch (disabled by default)
+REM    --no-processing   Do not start Processing (default)
 REM    --dry-run         Print commands without launching anything
 REM ============================================================================
 
@@ -36,9 +40,10 @@ set "MONTAGE=8ch"
 set "CALIBRATE_SEC=15"
 set "ARTIFACTS_FLAG=--inject-artifacts"
 set "OFFLINE_FLAG="
-set "RUN_MONITOR=1"
+set "RUN_MONITOR=0"
 set "RUN_SC=1"
-set "RUN_PROCESSING=1"
+set "RUN_PROCESSING=0"
+set "RUN_CAMERA=1"
 set "DRY_RUN=0"
 
 :parse_args
@@ -77,8 +82,11 @@ if /I "%~1"=="--4ch"           set "MONTAGE=4ch"
 if /I "%~1"=="--offline"       set "OFFLINE_FLAG=--offline-backbone"
 if /I "%~1"=="--no-calibrate"  set "CALIBRATE_SEC=0"
 if /I "%~1"=="--no-artifacts"  set "ARTIFACTS_FLAG="
+if /I "%~1"=="--monitor"       set "RUN_MONITOR=1"
 if /I "%~1"=="--no-monitor"    set "RUN_MONITOR=0"
 if /I "%~1"=="--no-sc"         set "RUN_SC=0"
+if /I "%~1"=="--no-camera"     set "RUN_CAMERA=0"
+if /I "%~1"=="--processing"    set "RUN_PROCESSING=1"
 if /I "%~1"=="--no-processing" set "RUN_PROCESSING=0"
 if /I "%~1"=="--dry-run"       set "DRY_RUN=1"
 if /I "%~1"=="--help"          goto :show_help
@@ -87,7 +95,7 @@ shift
 goto :parse_args
 
 :show_help
-echo Usage: start_apps.bat [--mode synthetic^|deap^|eegmat^|slider^|live] [--file ^<path^>] [--preset default^|ambient^|strings^|cyber^|choir^|lofi] [--4ch] [--offline] [--no-calibrate] [--no-artifacts] [--no-monitor] [--no-sc] [--no-processing] [--dry-run]
+echo Usage: start_apps.bat [--mode synthetic^|deap^|eegmat^|slider^|live] [--file ^<path^>] [--preset default^|ambient^|strings^|cyber^|choir^|lofi] [--4ch] [--offline] [--no-calibrate] [--no-artifacts] [--no-monitor] [--no-sc] [--no-camera] [--processing] [--dry-run]
 echo.
 echo Examples:
 echo   start_apps.bat
@@ -232,6 +240,7 @@ if "%SOURCE_MODE%"=="slider" (
 
 set "CMD_ENGINE="%VENV_PY%" "%ROOT_DIR%\main_realtime.py" --montage %MONTAGE% --calibrate-sec %CALIBRATE_SEC% --verbose %OFFLINE_FLAG%"
 set "CMD_MONITOR="%VENV_PY%" -m tools.osc_monitor --port 9000"
+set "CMD_CAMERA="%VENV_PY%" "%ROOT_DIR%\mood_midi\webcam_mood_local.py""
 set "SC_TEMP_SCRIPT=%TEMP%\mindstate_music.scd"
 set "SKETCH_DIR=%ROOT_DIR%\audio_visual\visual"
 
@@ -255,6 +264,10 @@ if "%DRY_RUN%"=="1" (
         echo [DRY RUN] Terminal 3 - OSC Monitor:
         echo   !CMD_MONITOR!
     )
+    if "%RUN_CAMERA%"=="1" (
+        echo [DRY RUN] Terminal 4 - Webcam Mood ^(MIDI -^> SuperCollider^):
+        echo   !CMD_CAMERA!
+    )
     if "%RUN_SC%"=="1" (
         if defined SCLANG (
             echo [DRY RUN] SuperCollider ^(UDP 57120^):
@@ -275,16 +288,20 @@ if "%DRY_RUN%"=="1" (
     exit /b 0
 )
 
+set "PID_FILE=%TEMP%\mindstate_pids.txt"
+if exist "%PID_FILE%" del /Q "%PID_FILE%" >nul 2>&1
+
 REM --- 1. SuperCollider (Audio - Port 57120) ---
 set "STARTED_SC=0"
 if "%RUN_SC%"=="1" (
     if defined SCLANG (
         if exist "%SC_SCRIPT%" (
-            echo [1/5] Starting SuperCollider ^(preset: %SOUND_PRESET% on port 57120^)...
+            echo [1/6] Starting SuperCollider ^(preset: %SOUND_PRESET% on port 57120^)...
             REM Copy to ASCII TEMP path to avoid sclang boost::filesystem error on accented folders
             REM Start in SC_DIR so sclang.exe can locate scsynth.exe even if not on PATH
             copy /Y "%SC_SCRIPT%" "%SC_TEMP_SCRIPT%" >nul
-            start "Mindstate - SuperCollider" /D "%SC_DIR%" cmd /k ""%SCLANG%" "%SC_TEMP_SCRIPT%""
+            set "CMD_SC="%SCLANG%" "%SC_TEMP_SCRIPT%""
+            call :launch "[MindstateApp] SuperCollider" "%SC_DIR%" CMD_SC
             set "STARTED_SC=1"
             timeout /t 2 /nobreak >nul
         ) else (
@@ -299,8 +316,9 @@ REM --- 2. Processing (Visual - Port 12000) ---
 if "%RUN_PROCESSING%"=="1" (
     if defined PROCESSING_CLI (
         if exist "%SKETCH_DIR%\visual.pde" (
-            echo [2/5] Starting Processing ^(audio_visual\visual\visual.pde on port 12000^)...
-            start "Mindstate - Processing" /D "%ROOT_DIR%" cmd /k ""%PROCESSING_CLI%" --sketch="%SKETCH_DIR%" --run"
+            echo [2/6] Starting Processing ^(audio_visual\visual\visual.pde on port 12000^)...
+            set "CMD_PROC="%PROCESSING_CLI%" --sketch="%SKETCH_DIR%" --run"
+            call :launch "[MindstateApp] Processing" "%ROOT_DIR%" CMD_PROC
         ) else (
             echo [WARN] Processing sketch not found: %SKETCH_DIR%\visual.pde
         )
@@ -311,49 +329,74 @@ if "%RUN_PROCESSING%"=="1" (
 
 REM --- 3. Source (LSL Replayer or Slider GUI) ---
 if "%RUN_LSL%"=="1" (
-    echo [3/5] Starting LSL Replayer ^(%SOURCE_MODE% %MONTAGE%^)...
-    start "Mindstate - LSL Replayer" /D "%ROOT_DIR%" cmd /k "!CMD_LSL!"
+    echo [3/6] Starting LSL Replayer ^(%SOURCE_MODE% %MONTAGE%^)...
+    call :launch "[MindstateApp] LSL Replayer" "%ROOT_DIR%" CMD_LSL
     timeout /t 2 /nobreak >nul
 )
 if "%SOURCE_MODE%"=="live" (
-    echo [3/5] Live mode: waiting for external LSL stream ^(e.g. Muse 2 / muselsl^)...
+    echo [3/6] Live mode: waiting for external LSL stream ^(e.g. Muse 2 / muselsl^)...
 )
 if "%RUN_SLIDER%"=="1" (
-    echo [3/5] Starting Synthetic OSC Slider GUI...
-    start "Mindstate - Slider GUI" /D "%ROOT_DIR%" cmd /k "!CMD_SLIDER!"
+    echo [3/6] Starting Synthetic OSC Slider GUI...
+    call :launch "[MindstateApp] Slider GUI" "%ROOT_DIR%" CMD_SLIDER
 )
 
 REM --- 4. Unified EEG Engine ---
 if "%RUN_ENGINE%"=="1" (
-    echo [4/5] Starting Unified EEG Engine ^(main_realtime.py^)...
-    start "Mindstate - EEG Engine" /D "%ROOT_DIR%" cmd /k "!CMD_ENGINE!"
+    echo [4/6] Starting Unified EEG Engine ^(main_realtime.py^)...
+    call :launch "[MindstateApp] EEG Engine" "%ROOT_DIR%" CMD_ENGINE
 )
 
 REM --- 5. OSC Monitor Dashboard ---
 if "%RUN_MONITOR%"=="1" (
-    echo [5/5] Starting OSC Monitor Dashboard ^(port 9000^)...
-    start "Mindstate - OSC Monitor" /D "%ROOT_DIR%" cmd /k "!CMD_MONITOR!"
+    echo [5/6] Starting OSC Monitor Dashboard ^(port 9000^)...
+    call :launch "[MindstateApp] OSC Monitor" "%ROOT_DIR%" CMD_MONITOR
+)
+
+REM --- 6. Webcam Mood -> MIDI Controller ---
+if "%RUN_CAMERA%"=="1" (
+    if exist "%ROOT_DIR%\mood_midi\webcam_mood_local.py" (
+        echo [6/6] Starting Webcam Mood MIDI Controller ^(mood_midi\webcam_mood_local.py^)...
+        call :launch "[MindstateApp] Webcam Mood" "%ROOT_DIR%" CMD_CAMERA
+    ) else (
+        echo [WARN] Webcam Mood script not found: %ROOT_DIR%\mood_midi\webcam_mood_local.py
+    )
 )
 
 echo.
 echo ============================================================================
 echo  All requested applications have been launched!
 echo  - Source mode   : %SOURCE_MODE%
-echo  - OSC Monitor   : UDP 9000
+if "%RUN_MONITOR%"=="1" echo  - OSC Monitor   : UDP 9000
 echo  - SuperCollider : UDP 57120
-echo  - Processing    : UDP 12000
+if "%RUN_CAMERA%"=="1" echo  - Webcam Mood   : MIDI -^> SuperCollider
+if "%RUN_PROCESSING%"=="1" echo  - Processing    : UDP 12000
 echo.
 echo  Press any key in THIS window to stop all Mindstate windows...
 echo ============================================================================
 pause >nul
 
 echo.
-echo Stopping Mindstate applications...
-taskkill /FI "WINDOWTITLE eq Mindstate - *" /T /F >nul 2>&1
+echo Stopping Mindstate applications and closing terminals...
+if exist "%PID_FILE%" (
+    for /f "usebackq delims=" %%P in ("%PID_FILE%") do (
+        taskkill /PID %%P /T /F >nul 2>&1
+    )
+    del /Q "%PID_FILE%" >nul 2>&1
+)
 if "%STARTED_SC%"=="1" (
     taskkill /IM scsynth.exe /F >nul 2>&1
     taskkill /IM sclang.exe /F >nul 2>&1
 )
 echo Done.
 endlocal
+exit /b 0
+
+:launch
+set "_TITLE=%~1"
+set "_WORKDIR=%~2"
+set "_CMD=!%~3!"
+for /f %%P in ('powershell -NoProfile -Command "$p = Start-Process -FilePath cmd.exe -WorkingDirectory $env:_WORKDIR -ArgumentList '/c', ('title ' + $env:_TITLE + ' ' + [char]38 + ' ' + $env:_CMD) -PassThru; $p.Id"') do (
+    >>"%PID_FILE%" echo %%P
+)
 exit /b 0

@@ -1,9 +1,11 @@
 import oscP5.*;
 import netP5.*;
 
-float pos = 0.3, neg = 0.3, neu = 0.4;
+float pos = 0.3;
+float neg = 0.3;
+float neu = 0.4;
 OscP5 oscP5;
-String label;
+String label = "";
 int mess = 0;
 void setup() {
   textSize(32);

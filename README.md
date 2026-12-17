@@ -54,7 +54,7 @@ Mindstate/
 │       └── visual.pde          # Processing sketch (UDP 12000)
 │
 ├── mood_midi/                  # Optional mood-based MIDI subsystem
-│   ├── mood_selector_gui.py    # GUI to stream mood MIDI files to SuperCollider
+│   ├── webcam_mood_local.py    # Local webcam DeepFace -> real-time MIDI streamer to SuperCollider
 │   ├── mood_mmt_generator.py   # Offline MIDI generator using Multitrack Music Transformer
 │   └── assets/                 # Per-mood .mid files and mood_bank/
 │
@@ -201,15 +201,15 @@ Isolate individual parameters or test extreme boundary values in SuperCollider /
 python -m sources.synthetic_slider_gui
 ```
 
-### B. Mood MIDI Selector (`mood_selector_gui.py`)
-Stream pre-generated MIDI tracks for 7 moods to the 4 synth channels in `audio_visual/music.scd` (Channels `0=Sub`, `1=Pad`, `2=Lead`, `9=Perc`):
+### B. Webcam Mood MIDI Controller (`webcam_mood_local.py`)
+Detect facial emotion locally via webcam (`OpenCV` + `DeepFace`) and stream the matching mood's pre-generated MIDI track to the 4 synth channels in `audio_visual/music.scd` (Channels `0=Sub`, `1=Pad`, `2=Lead`, `9=Perc`):
 
 ```bash
-python mood_midi/mood_selector_gui.py
+python mood_midi/webcam_mood_local.py
 ```
 
 * Automatically loads files from `mood_midi/assets/` (`<mood>.mid` or `mood_bank/<mood>_*.mid`).
-* **Windows note:** connecting Python to SuperCollider via MIDI requires a virtual loopback MIDI port (e.g., **loopMIDI**). Create a port in loopMIDI, select it in the GUI dropdown, and start `audio_visual/music.scd`.
+* **Windows note:** connecting Python to SuperCollider via MIDI requires a virtual loopback MIDI port (e.g., **loopMIDI**). Create a port in loopMIDI, start `audio_visual/music.scd`, and run `webcam_mood_local.py` (or pass `--midi-port "loopMIDI"`).
 * To regenerate new MIDI files offline with the Multitrack Music Transformer (requires downloaded weights in `mmt_pretrained/` and the `mmt/` repo), use `mood_midi/mood_mmt_generator.py`.
 
 ---
@@ -226,7 +226,7 @@ python -m tests.stress_test_realtime
 
 ## 7. Soundscape Presets & EEG-to-Sound Mapping Rationale
 
-Select any of the 6 SuperCollider soundscapes via `.\start_apps.bat --preset <name>`. Every preset listens to all `/eeg/*` OSC messages on UDP `57120`, supports the 4 MIDI channels (`Ch 0` Bass, `Ch 1` Chords/Pad, `Ch 2` Lead, `Ch 9` Percussion) for `mood_selector_gui.py`, and includes a built-in generative loop so it responds immediately.
+Select any of the 6 SuperCollider soundscapes via `.\start_apps.bat --preset <name>`. Every preset listens to all `/eeg/*` OSC messages on UDP `57120`, supports the 4 MIDI channels (`Ch 0` Bass, `Ch 1` Chords/Pad, `Ch 2` Lead, `Ch 9` Percussion) for `webcam_mood_local.py`, and includes a built-in generative loop so it responds immediately.
 
 ### 1. `default` — NeuroSoundscape Hybrid (`audio_visual/music.scd`)
 * **Instruments:** Sub Bass (`Ch 0`), Detuned Morph Pad (`Ch 1`), FM Lead (`Ch 2`), Chinese Gong & Woodblock (`Ch 9`).

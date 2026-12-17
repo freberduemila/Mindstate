@@ -36,6 +36,7 @@ MMT itself only lets you choose INSTRUMENTS. Everything else is done here:
 """
 import copy
 import glob
+import importlib
 import json
 import math
 import os
@@ -51,6 +52,7 @@ import pretty_midi
 
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
+
 # ============================================================== model loading
 def _import_repo(repo_dir="mmt"):
     """Import the MMT repo's modules (stubbing muspy, which we don't need)."""
@@ -58,11 +60,11 @@ def _import_repo(repo_dir="mmt"):
     if code_dir not in sys.path:
         sys.path.insert(0, code_dir)
     try:
-        import muspy  # noqa: F401
+        importlib.import_module("muspy")
     except Exception:
         sys.modules["muspy"] = types.ModuleType("muspy")
-    import representation
-    import music_x_transformers
+    representation = importlib.import_module("representation")
+    music_x_transformers = importlib.import_module("music_x_transformers")
     return representation, music_x_transformers
 
 
@@ -443,6 +445,7 @@ def get_song(bank, mood, rng=random):
     """Pick a pre-generated MIDI file for `mood` (call this from your camera loop)."""
     return rng.choice(bank[mood.lower()])["file"]
 
+
 def play(pm):
     try:
         import importlib
@@ -487,3 +490,369 @@ if __name__ == "__main__":
 - `n_candidates` and `max_rounds` trade generation time for how reliably the result has the right mode.
 - MMT has no time-signature concept; drums assume 4/4.
 """
+
+"""
+## OSC song sender
+Replaces the old audio player. When the camera's mood **changes**, `MoodSender` picks a pre-generated song for that mood (never the same bank slot twice in a row) and sends it to SuperCollider over OSC: the notes and the key it's in. Nothing is played in Colab; SuperCollider sets the key and loops the song.
+
+```
+/song/begin  song_id  mood  key_pc  mode  tempo_bpm  loop_beats  n_notes
+/song/notes  song_id  chunk  [inst pitch start_beat dur_beats velocity] x up to 40
+/song/end    song_id
+```
+- `key_pc` is the tonic (0 = C … 11 = B), `mode` is `"major"`/`"minor"`.
+- `inst` is a General MIDI program (0-127); `128` means the drum kit.
+- Times are in quarter-note beats from the start of the loop; `loop_beats` is the loop length.
+
+Behaviour:
+- The same mood detected again does nothing; only a **change** sends a new song.
+- After a song is sent, a replacement is generated in the background over its bank slot, so the next visit to that mood is a different song.
+- `sender.resend()` sends the current song again (handy after restarting SuperCollider).
+
+**Getting OSC from Colab to SuperCollider.** Colab runs in the cloud, so it can't send UDP to your computer. In `"browser"` mode (the default) the camera page, which is already running on your computer, forwards the messages to `osc_relay.py`, which sends them on to SuperCollider. Run `osc_relay.py` locally before starting the camera. `"udp"` mode sends directly and only works if this notebook runs on the same machine as SuperCollider.
+"""
+
+"""Mood -> song -> OSC.
+
+`MoodSender.set_mood(label)` is the camera callback. When the mood *changes* it picks a
+pre-generated song for that mood from the bank and sends it to SuperCollider over OSC.
+Nothing is played in Python.
+
+OSC protocol (one song = begin + N x notes + end, all carrying the same song_id):
+
+  /song/begin  song_id  mood  key_pc  mode  tempo_bpm  loop_beats  n_notes
+  /song/notes  song_id  chunk  [inst pitch start_beat dur_beats velocity] x up to 40
+  /song/end    song_id
+
+  key_pc       tonic pitch class, 0 = C ... 11 = B        mode   "major" / "minor"
+  inst         General MIDI program 0-127; 128 = drum kit (pitch = GM drum note)
+  start_beat / dur_beats   in quarter-note beats from the start of the loop
+  loop_beats   loop length in beats (bars x 4)
+
+Notes go out as plain numbers (not a .mid blob) so SuperCollider can use them directly,
+and in small chunks so every UDP packet stays well under the network MTU.
+"""
+import collections
+import copy
+import json
+import logging
+import math
+import os
+import random
+import threading
+
+import pretty_midi
+
+log = logging.getLogger("moodsender")
+
+DRUM_INST = 128
+NOTES_PER_MSG = 40
+
+
+# ================================================================ bank on disk
+def save_bank_index(bank, path):
+    """Persist bank metadata so a new session can reuse the MIDI files."""
+    with open(path, "w") as f:
+        json.dump(bank, f, indent=1)
+
+
+def load_bank_index(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def mmt_generator(mmt, **make_song_kwargs):
+    """Wrap make_song as the `generate_fn(mood, out_path) -> info` the sender wants."""
+    def fn(mood, out_path):
+        return make_song(mmt, mood, out_path=out_path, **make_song_kwargs)[1]
+    return fn
+
+
+# ================================================================ MIDI -> OSC
+def song_key(info, pm):
+    """(tonic pitch class, 'major'/'minor') of a bank song: from its metadata, else detected."""
+    try:
+        name, mode = info["key"].split()
+        return NOTE_NAMES.index(name), mode
+    except (KeyError, ValueError, AttributeError):
+        pitches, weights = [], []
+        for inst in pm.instruments:
+            if not inst.is_drum:
+                for n in inst.notes:
+                    pitches.append(n.pitch)
+                    weights.append(n.end - n.start)
+        tonic, mode, _ = detect_key(pitches, weights)
+        return tonic, mode
+
+
+def song_to_osc(path, info, song_id, mood, notes_per_msg=NOTES_PER_MSG):
+    """Read a bank MIDI file -> ([(address, args), ...], summary dict)."""
+    pm = pretty_midi.PrettyMIDI(path)
+    tempo = float(pm.get_tempo_changes()[1][0])
+    bps = tempo / 60.0                              # file times are seconds; SC wants beats
+    rows = []
+    for inst in pm.instruments:
+        code = DRUM_INST if inst.is_drum else int(inst.program)
+        for n in inst.notes:
+            rows.append((code, int(n.pitch), float(n.start * bps),
+                         float((n.end - n.start) * bps), int(n.velocity)))
+    if not rows:
+        raise ValueError(f"{path} contains no notes")
+    rows.sort(key=lambda r: (r[2], r[1]))
+
+    end_beat = max(r[2] + r[3] for r in rows)
+    loop_beats = max(4, 4 * int(info.get("bars") or 0),
+                     4 * math.ceil(end_beat / 4 - 1e-3))
+    tonic, mode = song_key(info, pm)
+
+    msgs = [("/song/begin", [song_id, mood, int(tonic), mode,
+                             round(tempo, 2), float(loop_beats), len(rows)])]
+    for chunk, i in enumerate(range(0, len(rows), notes_per_msg)):
+        flat = []
+        for code, pitch, start, dur, vel in rows[i:i + notes_per_msg]:
+            flat += [code, pitch, round(start, 4), round(dur, 4), vel]
+        msgs.append(("/song/notes", [song_id, chunk] + flat))
+    msgs.append(("/song/end", [song_id]))
+
+    summary = dict(id=song_id, mood=mood, key=f"{NOTE_NAMES[tonic]} {mode}",
+                   tempo=round(tempo, 1), bars=int(loop_beats // 4),
+                   notes=len(rows), file=path)
+    return msgs, summary
+
+
+# ================================================================= transports
+class UdpTransport:
+    """Send OSC straight to SuperCollider. Only for when this code runs on the same
+    machine as SuperCollider (Colab's cloud VM cannot reach your computer)."""
+
+    def __init__(self, host="127.0.0.1", port=57120):
+        from pythonosc.udp_client import SimpleUDPClient
+        self.client = SimpleUDPClient(host, port)
+
+    def send(self, messages):
+        for address, args in messages:
+            self.client.send_message(address, args)
+
+    def drain(self):
+        return []
+
+
+class BrowserRelayTransport:
+    """For Colab: queue the messages; the camera page picks them up in its next reply
+    and forwards them over a WebSocket to osc_relay.py on your computer."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._outbox = []
+
+    def send(self, messages):
+        with self._lock:
+            self._outbox.extend(messages)
+
+    def drain(self):
+        with self._lock:
+            out, self._outbox = self._outbox, []
+        return out
+
+
+# ==================================================================== sender
+class MoodSender:
+    """See module docstring.
+
+    bank         {mood: [info dicts]} as returned by build_bank (needs 'file', ideally 'key')
+    transport    UdpTransport or BrowserRelayTransport
+    generate_fn  optional (mood, out_path) -> info dict. After a song is sent, a replacement
+                 is generated in the background over that bank slot, so the next time the
+                 mood comes round it is a different song. None = never replace.
+    index_path   if set, the bank index JSON is rewritten after each replacement
+    """
+
+    def __init__(self, bank, transport, generate_fn=None, index_path=None, seed=None):
+        self.bank = copy.deepcopy(bank)
+        self.transport, self.generate_fn = transport, generate_fn
+        self.index_path = index_path
+        self._rng = random.Random(seed)
+        self._lock = threading.RLock()
+        self._mood = None
+        self._last_slot = {}
+        self._song_id = 0
+        self._last_msgs = None
+        self.last_song = None                 # summary dict of the song most recently sent
+        self.events = collections.deque(maxlen=500)
+
+        self._stop = threading.Event()
+        self._gen_cv = threading.Condition()
+        self._gen_req = None
+        self._gen_inflight = None
+        self._thread = None
+
+    # ----------------------------------------------------------- public API
+    def start(self):
+        if self.generate_fn and self._thread is None:
+            self._thread = threading.Thread(target=self._gen_loop, daemon=True)
+            self._thread.start()
+        return self
+
+    def set_mood(self, mood):
+        """Camera callback. If the mood changed, send a new song and return its summary;
+        otherwise return None. Thread-safe."""
+        mood = self._check_mood(mood)
+        with self._lock:
+            if mood == self._mood:
+                return None
+            summary = self._send_song(mood)
+            self._mood = mood                 # only after a successful send
+            return summary
+
+    def resend(self):
+        """Send the current song again (e.g. after you restart SuperCollider)."""
+        with self._lock:
+            if self._last_msgs is None:
+                return None
+            self.transport.send(self._last_msgs)
+            self._event("resend", id=self.last_song["id"])
+            return self.last_song
+
+    def stop(self, timeout=5):
+        self._stop.set()
+        with self._gen_cv:
+            self._gen_cv.notify_all()
+        if self._thread:
+            self._thread.join(timeout)
+
+    def status(self):
+        with self._lock:
+            return dict(mood=self._mood, song=self.last_song,
+                        generating=self._gen_inflight, queued=self._gen_req)
+
+    # -------------------------------------------------------------- helpers
+    def _event(self, kind, **kw):
+        self.events.append((kind, kw))
+        log.info("%s %s", kind, kw)
+
+    def _check_mood(self, mood):
+        mood = str(mood).lower().strip()
+        if mood not in MOODS:
+            raise ValueError(f"Unknown mood {mood!r}; choose from {MOODS}")
+        if not self.bank.get(mood):
+            raise ValueError(f"The bank has no songs for {mood!r}")
+        return mood
+
+    def _send_song(self, mood):
+        n = len(self.bank[mood])
+        avoid = self._last_slot.get(mood)
+        slot = self._rng.choice([i for i in range(n) if i != avoid] or list(range(n)))
+        info = dict(self.bank[mood][slot])
+        song_id = self._song_id + 1
+        msgs, summary = song_to_osc(info["file"], info, song_id, mood)
+        self.transport.send(msgs)
+        self._song_id, self._last_slot[mood] = song_id, slot
+        self._last_msgs, self.last_song = msgs, summary
+        self._event("song", slot=slot, **{k: v for k, v in summary.items() if k != "file"})
+        self._request_generation(mood, slot)
+        return summary
+
+    def _request_generation(self, mood, slot):
+        if not self.generate_fn:
+            return
+        with self._gen_cv:
+            if (mood, slot) in (self._gen_inflight, self._gen_req):
+                return
+            self._gen_req = (mood, slot)       # newest request wins
+            self._gen_cv.notify()
+
+    # ---------------------------------------------------- generation thread
+    def _gen_loop(self):
+        while True:
+            with self._gen_cv:
+                while self._gen_req is None and not self._stop.is_set():
+                    self._gen_cv.wait()
+                if self._stop.is_set():
+                    return
+                mood, slot = self._gen_req
+                self._gen_req, self._gen_inflight = None, (mood, slot)
+            try:
+                with self._lock:
+                    path = self.bank[mood][slot]["file"]
+                tmp = path + ".tmp"
+                self._event("gen_start", mood=mood, slot=slot)
+                info = dict(self.generate_fn(mood, tmp))
+                os.replace(tmp, path)          # swap the file in atomically
+                info["file"] = path
+                with self._lock:
+                    self.bank[mood][slot] = info
+                    if self.index_path:
+                        save_bank_index(self.bank, self.index_path)
+                self._event("gen_done", mood=mood, slot=slot)
+            except Exception:
+                log.exception("generation failed for %s/%s", mood, slot)
+            finally:
+                with self._gen_cv:
+                    self._gen_inflight = None
+
+emotion_codes = {
+    "angry": "A", "fear": "F", "happy": "H",
+    "sad": "SA", "neutral": "N", "disgust": "D", "surprise": "SU"
+}
+
+
+def age_band(age):
+    if age < 18:
+        return "under 18 (outside survey's adult sample)"
+    if age < 45:
+        return "18–44"
+    return "45+"
+
+import random
+
+USER_GENRES = ["jazz", "electronic", "folk", "rock", "R&B", "ambient"]
+
+# Reported favorite-genre percentages from the poll.
+# random.choices normalizes these weights within each two-genre pool.
+AGE_GENRE_WEIGHTS = {
+    "18–44": (["hip-hop/rap", "pop"], [13, 10]),
+    "45+": (["classic rock", "country"], [29, 16]),
+}
+
+MOOD_SPECS = {
+    "sad":      (60, 80,   ("minor",)),
+    "happy":    (110, 140, ("major",)),
+    "surprise": (120, 150, ("minor",)),
+    "angry":    (110, 140, ("minor",)),
+    "fear":     (65, 95,   ("minor",)),
+    "disgust":  (80, 110,  ("minor",)),
+    "neutral":  (90, 115,  ("major", "minor")),
+}
+
+_roots = ["C", "C#", "D", "D#", "E", "F",
+          "F#", "G", "G#", "A", "A#", "B"]
+
+_genre_by_age_band = {}
+_music_by_expression = {}
+
+
+def music_for_age_and_expression(age, expression):
+    band = age_band(age)
+
+    # Choose once per age band, so small age-estimate fluctuations
+    # within that band don't change the genre.
+    if band not in _genre_by_age_band:
+        if band in AGE_GENRE_WEIGHTS:
+            genres, weights = AGE_GENRE_WEIGHTS[band]
+            _genre_by_age_band[band] = random.choices(
+                genres, weights=weights, k=1
+            )[0]
+        else:
+            _genre_by_age_band[band] = random.choice(USER_GENRES)
+
+    # Keep tempo and key stable for each expression label.
+    if expression not in _music_by_expression:
+        low, high, modes = MOOD_SPECS.get(
+            expression, MOOD_SPECS["neutral"]
+        )
+        bpm = random.randint(low, high)
+        key = f"{random.choice(_roots)} {random.choice(modes)}"
+        _music_by_expression[expression] = (bpm, key)
+
+    bpm, key = _music_by_expression[expression]
+    return _genre_by_age_band[band], bpm, key
