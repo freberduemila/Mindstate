@@ -288,12 +288,16 @@ def branch_b_reve_worker(
     calibrator: BaselineCalibrator,
     offline_backbone: bool = False,
     verbose: bool = False,
+    reve_hz: float | None = None,
 ):
-    """Branch B (4 Hz): Frozen REVE foundation encoder + Focus & Valence/Arousal heads -> OSC."""
+    """Branch B: Frozen REVE foundation encoder + Focus & Valence/Arousal heads -> OSC."""
     try:
         reve_cfg = cfg.get("branch_b_reve") or cfg.get("reve") or cfg.get("model") or {}
         win_sec = float(_cfg_get(reve_cfg, ["window_sec", "win_sec"], 3.0))
-        update_hz = float(_cfg_get(reve_cfg, ["update_hz", "rate_hz"], 4.0))
+        if reve_hz is not None and reve_hz > 0:
+            update_hz = float(reve_hz)
+        else:
+            update_hz = float(_cfg_get(reve_cfg, ["update_hz", "rate_hz"], 1.0))
         model_id = str(_cfg_get(reve_cfg, ["model_id", "backbone_id"], "brain-bzh/reve-base"))
         positions_id = str(_cfg_get(reve_cfg, ["positions_id"], "brain-bzh/reve-positions"))
         clip_std = float(_cfg_get(reve_cfg, ["clip_std"], 15.0))
@@ -359,7 +363,7 @@ def branch_b_reve_worker(
                 infer_ms = (time.monotonic() - t0) * 1000.0
                 if verbose:
                     print(
-                        f"[Branch B  4Hz | {infer_ms:5.1f} ms] "
+                        f"[Branch B {update_hz:g}Hz | {infer_ms:5.1f} ms] "
                         f"Focus={focus:.2f} | Valence={valence:.2f} | Arousal={arousal:.2f}"
                     )
 
@@ -378,8 +382,17 @@ def main():
     parser.add_argument("--ckpt-dir", type=str, default="checkpoints")
     parser.add_argument("--calibrate-sec", type=float, default=15.0, help="Resting calibration duration (0 to skip)")
     parser.add_argument("--offline-backbone", action="store_true", help="Use local fallback encoder instead of HF")
+    parser.add_argument("--reve-hz", type=float, default=1.0, help="REVE inference update rate in Hz (default: 1.0)")
+    parser.add_argument("--torch-threads", type=int, default=2, help="Max CPU threads for PyTorch REVE (default: 2)")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
+
+    if args.torch_threads > 0:
+        torch.set_num_threads(args.torch_threads)
+        try:
+            torch.set_num_interop_threads(1)
+        except RuntimeError:
+            pass
 
     with open(args.config, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
@@ -422,11 +435,15 @@ def main():
             calibrator,
             args.offline_backbone,
             args.verbose,
+            args.reve_hz,
         ),
         daemon=True,
     )
 
-    print(f"[NeuroSoundscape] Starting Dual-Branch Engine ({args.montage}: {channels})...")
+    print(
+        f"[NeuroSoundscape] Starting Dual-Branch Engine ({args.montage}: {channels} | "
+        f"REVE={args.reve_hz:g}Hz, torch_threads={torch.get_num_threads()})..."
+    )
     t_lsl.start()
     t_dsp.start()
     t_reve.start()

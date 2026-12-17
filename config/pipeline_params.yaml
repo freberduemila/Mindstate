@@ -25,7 +25,7 @@ windows:
   dsp_window_seconds: 2.0
   dsp_hop_seconds: 0.10     # 10 Hz
   reve_window_seconds: 3.0
-  reve_hop_seconds: 0.25    # 4 Hz
+  reve_hop_seconds: 1.0     # 1 Hz
   baseline_seconds: 30.0
 
 bands_hz:
