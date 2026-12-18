@@ -10,7 +10,7 @@
 
 class Webcam {
   PGraphics schermo;                          // immagine finale, grande quanto la finestra
-  int ultimoFrameMs = -1;                     // evita di ridisegnare i 102k pixel se il frame non è cambiato
+  Fotogramma ultimoDisegnato = null;          // l'ultimo fotogramma gia' filtrato (vedi disegnaImmagine)
   PGraphics rumore = createGraphics(110, 90); // per il feed simulato
   boolean mostraMesh = true;                  // tasto M: punti della mesh sul volto
   int analisiViste = 0;                       // per accorgersi che e' arrivata una nuova analisi
@@ -36,31 +36,27 @@ class Webcam {
     if (cam.voltoAgganciato() && cam.boxPronto) disegnaVolto(x, y, w, h, v);
     else if (live) disegnaRicerca(x, y, w, h);
 
-    // letture
-    textSize(11);
-    textAlign(LEFT, TOP);
-    fill(200, 255, 210);
-    text(camOk ? "CAM_01  LIVE  // FILTER: PHOSPHOR" : "CAM_01  WAIT OSC // SIM FEED", x + 8, y + 6);
-    text("CAM.MOOD  " + (camOk ? camMood : "SIMULATED"), x + 8, y + h - 46);
-    String expr = v.sorriso > 0.15 ? "SMILE" : (v.sorriso < -0.15 ? "FROWN" : "NEUTRAL");
-    text("EEG.EXPR  " + expr + "  " + nfs(v.sorriso, 1, 2), x + 8, y + h - 32);
-    text("BLINK     " + (s.quality < 0.5 ? "DETECTED" : "--"), x + 8, y + h - 18);
-
-    if ((millis() / 600) % 2 == 0) {
-      fill(255, 40, 60);
-      ellipse(x + w - 46, y + 12, 8, 8);
-      text(camOk ? "REC" : "SIM", x + w - 38, y + 6);
-    }
+    // 4. letture
+    disegnaLetture(x, y, w, h, f, live);
   }
 
-  void disegnaCamera(float x, float y, float w, float h, Stato s, byte[] frame) {
-    int W = (int) w, H = (int) h;
-    if (schermo == null || schermo.width != W || schermo.height != H) schermo = createGraphics(W, H);
-    if (!needRedraw) {
+  // ---------- 1. immagine filtrata ----------
+  void disegnaImmagine(float x, float y, float w, float h, Stato s, Fotogramma f) {
+    int W = (int) w, H = (int) h, PW = f.w, PH = f.h;
+    byte[] px = f.px;
+    boolean nuovoSchermo = schermo == null || schermo.width != W || schermo.height != H;
+    if (nuovoSchermo) schermo = createGraphics(W, H);
+
+    // La dashboard disegna 30 volte al secondo, la webcam ne manda ~15: senza questo controllo
+    // rifiltreremmo ~90 mila pixel anche quando l'immagine non e' cambiata. Se e' lo stesso
+    // fotogramma, ridisegno l'immagine gia' pronta. (Durante il glitch rifiltro sempre,
+    // perche' il glitch cambia a ogni frame.)
+    boolean glitchAttivo = s.quality < 0.5;
+    if (f == ultimoDisegnato && !nuovoSchermo && !glitchAttivo) {
       image(schermo, x, y);
       return;
     }
-    ultimoFrameMs = camLastMs;
+    ultimoDisegnato = f;
 
     // colore dei fosfori: verde, con un po' del colore del mood
     color fosforo = lerpColor(color(90, 255, 140), s.colore, 0.3);

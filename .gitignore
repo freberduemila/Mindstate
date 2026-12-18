@@ -23,3 +23,7 @@ mmt_pretrained/
 
 # Logs written by start_apps.sh
 logs/
+
+# Local launch scripts (each person keeps their own version)
+start_apps.bat
+start_apps.sh
