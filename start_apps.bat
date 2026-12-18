@@ -184,14 +184,19 @@ if defined SCLANG (
     if "!SC_DIR:~-1!"=="\" set "SC_DIR=!SC_DIR:~0,-1!"
 )
 
-REM --- Locate Processing CLI (processing-java.bat) ---
+REM --- Locate Processing ---
+REM Processing <= 4.3 ha "processing-java.exe":  processing-java.exe --sketch=... --run
+REM Processing >= 4.4 non ce l'ha piu' e usa l'exe principale:  Processing.exe cli --sketch=... --run
+REM PROCESSING_CLI contiene gia' le virgolette (il percorso puo' avere spazi) ed eventualmente "cli".
+REM Ordine di ricerca:
+REM   1. variabile d'ambiente PROCESSING_HOME (cartella di Processing), se l'hai impostata
+REM   2. PATH di sistema
+REM   3. cartelle di installazione standard (Program Files, Program Files x86, AppData, cartella utente)
 set "PROCESSING_CLI="
-for /f "delims=" %%I in ('where processing-java.bat 2^>nul') do if not defined PROCESSING_CLI set "PROCESSING_CLI=%%I"
-if not defined PROCESSING_CLI (
-    for /d %%D in ("C:\Program Files\Processing*") do (
-        if exist "%%~D\processing-java.bat" set "PROCESSING_CLI=%%~D\processing-java.bat"
-    )
-)
+if defined PROCESSING_HOME call :find_processing_in "%PROCESSING_HOME%"
+if not defined PROCESSING_CLI for /f "delims=" %%I in ('where processing-java.exe 2^>nul') do if not defined PROCESSING_CLI set "PROCESSING_CLI="%%I""
+if not defined PROCESSING_CLI for /f "delims=" %%I in ('where processing.exe 2^>nul') do if not defined PROCESSING_CLI set "PROCESSING_CLI="%%I" cli"
+if not defined PROCESSING_CLI for /d %%D in ("%ProgramFiles%\Processing*" "%ProgramFiles(x86)%\Processing*" "%LOCALAPPDATA%\Programs\Processing*" "%USERPROFILE%\Processing*") do if not defined PROCESSING_CLI call :find_processing_in "%%~D"
 
 echo ============================================================================
 echo  Mindstate / NeuroSoundscape - Starting All Applications
@@ -206,7 +211,7 @@ if not "%SOURCE_MODE%"=="slider" (
     echo  Calibration    : %CALIBRATE_SEC%s
 )
 if defined SCLANG (echo  SuperCollider  : %SCLANG%) else (echo  SuperCollider  : NOT FOUND)
-if defined PROCESSING_CLI (echo  Processing CLI : %PROCESSING_CLI%) else (echo  Processing CLI : NOT FOUND)
+if defined PROCESSING_CLI (echo  Processing CLI : !PROCESSING_CLI!) else (echo  Processing CLI : NOT FOUND)
 echo ============================================================================
 echo.
 
@@ -280,9 +285,9 @@ if "%DRY_RUN%"=="1" (
     if "%RUN_PROCESSING%"=="1" (
         if defined PROCESSING_CLI (
             echo [DRY RUN] Processing ^(UDP 12000^):
-            echo   "!PROCESSING_CLI!" --sketch="!SKETCH_DIR!" --run
+            echo   !PROCESSING_CLI! --sketch="!SKETCH_DIR!" --run
         ) else (
-            echo [DRY RUN] Processing: skipped ^(processing-java.bat not found^)
+            echo [DRY RUN] Processing: skipped ^(Processing not found^)
         )
     )
     exit /b 0
@@ -317,7 +322,7 @@ if "%RUN_PROCESSING%"=="1" (
     if defined PROCESSING_CLI (
         if exist "%SKETCH_DIR%\dashboard.pde" (
             echo [2/6] Starting Processing Dashboard ^(audio_visual\dashboard\dashboard.pde on port 12000^)...
-            set "CMD_PROC="%PROCESSING_CLI%" --sketch="%SKETCH_DIR%" --run"
+            set "CMD_PROC=!PROCESSING_CLI! --sketch="%SKETCH_DIR%" --run"
             call :launch "[MindstateApp] Processing" "%ROOT_DIR%" CMD_PROC
         ) else (
             echo [WARN] Processing sketch not found: %SKETCH_DIR%\dashboard.pde
@@ -354,10 +359,18 @@ if "%RUN_MONITOR%"=="1" (
 )
 
 REM --- 6. Webcam Mood -> MIDI Controller ---
+REM (every window is opened with "cmd /k": if an app crashes, its window stays open with the error)
 if "%RUN_CAMERA%"=="1" (
     if exist "%ROOT_DIR%\mood_midi\webcam_mood_local.py" (
-        echo [6/6] Starting Webcam Mood MIDI Controller ^(mood_midi\webcam_mood_local.py^)...
-        call :launch "[MindstateApp] Webcam Mood" "%ROOT_DIR%" CMD_CAMERA
+        REM check that the webcam libraries are installed (without importing them: tensorflow is slow)
+        "%VENV_PY%" -c "import importlib.util as u, sys; sys.exit(0 if all(u.find_spec(m) for m in ('cv2', 'deepface', 'tensorflow')) else 1)" >nul 2>&1
+        if errorlevel 1 (
+            echo [WARN] Webcam Mood skipped: opencv-python / deepface / tensorflow are not installed in .venv.
+            echo        Run:  .venv\Scripts\python.exe -m pip install -r requirements.txt
+        ) else (
+            echo [6/6] Starting Webcam Mood MIDI Controller ^(mood_midi\webcam_mood_local.py^)...
+            call :launch "[MindstateApp] Webcam Mood" "%ROOT_DIR%" CMD_CAMERA
+        )
     ) else (
         echo [WARN] Webcam Mood script not found: %ROOT_DIR%\mood_midi\webcam_mood_local.py
     )
@@ -392,11 +405,18 @@ echo Done.
 endlocal
 exit /b 0
 
+:find_processing_in
+REM %1 = una cartella dove potrebbe esserci Processing. Imposta PROCESSING_CLI se lo trova.
+REM (niente blocchi tra parentesi: un percorso come "Program Files (x86)" li romperebbe)
+if exist "%~1\processing-java.exe" set "PROCESSING_CLI="%~1\processing-java.exe""
+if not defined PROCESSING_CLI if exist "%~1\Processing.exe" set "PROCESSING_CLI="%~1\Processing.exe" cli"
+exit /b 0
+
 :launch
 set "_TITLE=%~1"
 set "_WORKDIR=%~2"
 set "_CMD=!%~3!"
-for /f %%P in ('powershell -NoProfile -Command "$p = Start-Process -FilePath cmd.exe -WorkingDirectory $env:_WORKDIR -ArgumentList '/c', ('title ' + $env:_TITLE + ' ' + [char]38 + ' ' + $env:_CMD) -PassThru; $p.Id"') do (
+for /f %%P in ('powershell -NoProfile -Command "$p = Start-Process -FilePath cmd.exe -WorkingDirectory $env:_WORKDIR -ArgumentList '/k', ('title ' + $env:_TITLE + ' ' + [char]38 + ' ' + $env:_CMD) -PassThru; $p.Id"') do (
     >>"%PID_FILE%" echo %%P
 )
 exit /b 0

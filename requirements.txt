@@ -14,4 +14,11 @@ einops>=0.7.0
 x-transformers==0.25.9
 pretty_midi>=0.2.10
 mido>=1.3.0
-python-rtmidi>=1.5.0
+# MIDI out (webcam mood -> SuperCollider). There is no ready-made build for Python 3.13 yet:
+# on 3.13 it is skipped and webcam_mood_local.py runs without MIDI. Use Python 3.12 to get MIDI.
+python-rtmidi>=1.5.0; python_version < "3.13"
+# Webcam mood (mood_midi/webcam_mood_local.py): camera + facial emotion recognition
+opencv-python>=4.8
+deepface>=0.0.93
+tf-keras>=2.16
+tensorflow>=2.16

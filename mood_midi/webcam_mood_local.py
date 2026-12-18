@@ -673,10 +673,20 @@ def main() -> int:
     parser.add_argument("--processing-port", type=int, default=12000, help="Processing OSC port for /cam/frame (default: 12000; 0 to disable).")
     parser.add_argument("--cam-fps", type=float, default=15.0, help="Camera frame rate sent to Processing via OSC (default: 15.0).")
     parser.add_argument("--preview", action="store_true", help="Also open the OpenCV preview window (off by default: camera is shown in Processing).")
+    parser.add_argument("--no-midi", action="store_true", help="Do not open any MIDI port (camera + mood are still sent to Processing).")
     args = parser.parse_args()
 
     assets_dir = Path(args.assets_dir)
-    port_name = select_midi_port(args.midi_port)
+
+    # MIDI is optional: if it is missing (no python-rtmidi, no loopMIDI port, --no-midi)
+    # the webcam must keep working and keep streaming frames + mood to Processing.
+    port_name: str | None = None
+    if not args.no_midi:
+        try:
+            port_name = select_midi_port(args.midi_port)
+        except Exception as exc:
+            print(f"[WARN] MIDI disabled: {exc}", flush=True)
+            print("       Camera and mood will still be sent to Processing.", flush=True)
 
     midi_status = {"text": f"MIDI: waiting on '{port_name}'"}
 
@@ -689,14 +699,19 @@ def main() -> int:
         on_status=on_midi_status,
     )
     player.set_send_static_eeg(args.send_static_eeg)
-    player.open_midi_port(port_name)
+    if port_name is not None:
+        try:
+            player.open_midi_port(port_name)
+        except Exception as exc:
+            print(f"[WARN] Could not open MIDI port {port_name!r}: {exc}", flush=True)
+            port_name = None
 
     print("=" * 72)
     print(" Mindstate — Local Webcam Mood -> SuperCollider (MIDI)")
     print("=" * 72)
     print(f" Assets dir : {assets_dir}")
-    print(f" MIDI port  : {port_name}")
-    if "microsoft gs wavetable" in port_name.lower():
+    print(f" MIDI port  : {port_name or 'DISABLED'}")
+    if port_name and "microsoft gs wavetable" in port_name.lower():
         print(
             " [WARN] Only 'Microsoft GS Wavetable Synth' was found (Windows internal synth).\n"
             "        SuperCollider cannot read from it — open loopMIDI, create a virtual port,\n"
