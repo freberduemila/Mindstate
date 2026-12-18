@@ -28,6 +28,7 @@ JUCE / OSC Monitor  SuperCollider      Processing
 Mindstate/
 ├── main_realtime.py            # Unified EEG engine (Branch A DSP + Branch B REVE)
 ├── start_apps.bat              # Windows quick-launch script for the full live stack
+├── start_apps.sh               # macOS quick-launch script (same flags as start_apps.bat)
 ├── requirements.txt            # Python dependencies
 ├── FUTURE_IMPLEMENTATIONS.txt  # Planned ideas using frozen REVE embeddings
 ├── README.md
@@ -131,6 +132,21 @@ pip install -r requirements.txt
 | `--no-sc` | Do not launch SuperCollider |
 | `--no-processing` | Do not launch Processing |
 | `--dry-run` | Print commands that would run without launching anything |
+
+### macOS — `start_apps.sh`
+
+Same flags as `start_apps.bat`. Every app runs in the background of the same terminal and writes its output to `logs/<app>.log`; press **Enter** (or Ctrl+C) to stop everything.
+
+```bash
+python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt   # once
+bash start_apps.sh --dry-run          # check what it found (SuperCollider, Processing)
+bash start_apps.sh --preset ambient
+tail -f logs/*.log                    # in another terminal, to watch the apps
+```
+
+* Looks for SuperCollider in `/Applications/SuperCollider.app` (override with `SCLANG=/path/to/sclang`) and Processing in `/Applications/Processing*.app` (override with `PROCESSING_HOME=/path/to/Processing.app`). Works with both Processing ≤ 4.3 (`processing-java`) and ≥ 4.4 (`Processing cli`).
+* The first time, macOS asks to allow **camera** access for Terminal (webcam mood).
+* For MIDI use the built-in **IAC Driver** (Audio MIDI Setup → Show MIDI Studio → IAC Driver → *Device is online*) instead of loopMIDI.
 
 ---
 

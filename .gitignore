@@ -20,3 +20,6 @@ __pycache__/
 # MMT external repo & pretrained weights (large binary files)
 mmt/
 mmt_pretrained/
+
+# Logs written by start_apps.sh
+logs/
