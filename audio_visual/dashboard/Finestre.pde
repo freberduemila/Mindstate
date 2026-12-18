@@ -143,3 +143,21 @@ void glitchSchermo() {
   fill(255, 0, 60, 25);
   rect(0, random(height), width, random(4, 20));
 }
+
+// riquadro scuro semitrasparente: fa leggere il testo sopra la grafica
+void riquadroHUD(float x, float y, float w, float h, color c) {
+  fill(7, 10, 16, 200);
+  stroke(c, 60);
+  strokeWeight(1);
+  rect(x, y, w, h);
+  noStroke();
+}
+
+// barretta orizzontale sottile riempita in proporzione al valore (0..1)
+void barraSottile(float x, float y, float w, float v, color c) {
+  noStroke();
+  fill(c, 35);
+  rect(x, y, w, 8);
+  fill(c, 220);
+  rect(x, y, w * constrain(v, 0, 1), 8);
+}

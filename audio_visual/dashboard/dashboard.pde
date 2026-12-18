@@ -11,16 +11,17 @@
 //    Finestre   -> cornici stile sistema operativo anni 90, intestazione, effetto CRT
 //    Volto      -> volto 3D wireframe (mesh reale MediaPipe, 468 punti)
 //    Cervello   -> cervello 3D a griglia con le aree che si illuminano
-//    Webcam     -> finta webcam con analisi del volto (poi la renderemo vera)
+//    Camera     -> dati della webcam e della detection che arrivano da Python
+//    Webcam     -> finestra CAM: immagine filtrata + grafica della detection
 //    Grafici    -> mappa del mood, spettro, log, oscilloscopio
 //
 //  Tasti:  D = modalita' demo (dati finti, per lavorare alla grafica senza motore)
-//          M = mesh del volto sopra la webcam vera
+//          M = punti della mesh sul volto nella finestra CAM
 //          S = salva uno screenshot nella cartella screens/
 //          ESC = chiude
 //
 //  Librerie da installare (Sketch -> Import Library -> Manage Libraries):
-//    oscP5   (la webcam arriva via OSC da webcam_mood_local.py su /cam/frame)
+//    oscP5   (la webcam e la detection arrivano via OSC da webcam_mood_local.py, vedi Camera)
 // =====================================================================
 
 import oscP5.*;
@@ -29,10 +30,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.HashSet;
 
 OscP5 osc;
-// Frame webcam 83x68 in scala di grigi spedito da Python (webcam_mood_local.py) via OSC
-volatile byte[] camFrame = null;
-volatile int camLastMs = -10000;
-volatile String camMood = "--";
+// webcam + detection delle emozioni, spedite da Python (webcam_mood_local.py): vedi Camera.pde
+Camera cam = new Camera();
 // "rubrica": indirizzo OSC -> ultimo valore ricevuto.
 // La scrive oscEvent (quando arriva un messaggio), la legge Stato (a ogni frame).
 ConcurrentHashMap<String, Float> valori = new ConcurrentHashMap<String, Float>();
@@ -74,7 +73,7 @@ void setup() {
 
   OscProperties oscProps = new OscProperties();
   oscProps.setListeningPort(12000);
-  oscProps.setDatagramSize(16384);   // spazio sufficiente per il blob /cam/frame (83x68 = 5644 byte)
+  oscProps.setDatagramSize(65536);   // un pacchetto /cam/frame 128x104 pesa ~13 KB: lascio margine
   osc = new OscP5(this, oscProps);   // ascolta sulla porta 12000
 
   stato    = new Stato();
@@ -92,6 +91,7 @@ void setup() {
 void draw() {
   if (demo) simula();
   stato.aggiorna();
+  cam.aggiorna();            // ammorbidisce i dati della detection e scrive gli eventi nel log
 
   // le parti 3D si disegnano su "fogli" separati, poi si incollano nelle finestre
   PGraphics foglioVolto = volto.render(stato);
@@ -103,7 +103,7 @@ void draw() {
   scale(S);                  // ...ingrandita di S volte
   intestazione();
 
-  finestra("CAM_01.EXE // FACE ANALYSIS [SIM]", L_CAM);
+  finestra("CAM_01.EXE // FACE ANALYSIS " + (cam.videoLive() ? "[LIVE]" : "[NO SIGNAL]"), L_CAM);
   webcam.disegna(ix(L_CAM), iy(L_CAM), iw(L_CAM), ih(L_CAM), stato, volto);
 
   finestra("MOOD_SPACE.PLT // VALENCE x AROUSAL", L_MOOD);
@@ -133,18 +133,7 @@ void draw() {
 
 // ---------- INGRESSO: parte da sola a ogni messaggio OSC ----------
 void oscEvent(OscMessage m) {
-  if (m.checkAddrPattern("/cam/frame") && m.checkTypetag("b")) {
-    byte[] blob = m.get(0).blobValue();
-    if (blob != null && blob.length == 83 * 68) {
-      camFrame = blob;
-      camLastMs = millis();
-    }
-    return;
-  }
-  if (m.checkAddrPattern("/cam/mood") && m.checkTypetag("s")) {
-    camMood = m.get(0).stringValue();
-    return;
-  }
+  if (cam.ricevi(m)) return;          // tutti i messaggi /cam/... li gestisce Camera
   if (m.checkTypetag("f")) {          // "f" = il messaggio contiene un numero decimale
     valori.put(m.addrPattern(), m.get(0).floatValue());
   }
@@ -163,6 +152,7 @@ void simula() {
   valori.put("/eeg/indices/faa", ampio(noise(t * 2, 20)) * 2 - 1);
   valori.put("/eeg/indices/tbr", ampio(noise(t * 2, 21)));
   valori.put("/eeg/status/quality", noise(t * 6, 30) > 0.72 ? 0.0 : 1.0);
+  cam.simula();                       // finta detection della webcam
 }
 
 // noise() resta quasi sempre tra 0.3 e 0.7: lo allargo a 0..1

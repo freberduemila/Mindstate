@@ -602,6 +602,7 @@ def select_midi_port(requested: str | None) -> str:
 def analyze_frame_bgr(frame: np.ndarray, detector_backend: str = "opencv") -> dict | None:
     """Run DeepFace emotion-only analysis on a single BGR frame (resized to width <= 320)."""
     h, w = frame.shape[:2]
+    scale = 1.0
     if w > 320:
         scale = 320.0 / w
         frame = cv2.resize(frame, (int(round(w * scale)), int(round(h * scale))))
@@ -615,24 +616,73 @@ def analyze_frame_bgr(frame: np.ndarray, detector_backend: str = "opencv") -> di
             silent=True,
         )
         result = results[0] if isinstance(results, list) else results
-        return {"emotion": result["emotion"]}
+        # besides the emotions, keep WHERE the face was found (in the resized frame) and how sure
+        # the detector is: the Processing dashboard draws them.
+        return {
+            "emotion": result["emotion"],
+            "region": result.get("region"),
+            "scale": scale,
+            "confidence": float(result.get("face_confidence") or 0.0),
+        }
     except ValueError:
         return None
 
 
-def encode_processing_frame(frame: np.ndarray, pw: int = 83, ph: int = 68) -> bytes:
-    """Center-crop, mirror, resize to 83x68 grayscale bytes for Processing dashboard."""
-    h, w = frame.shape[:2]
+# Order of the 7 values in /cam/emotions (the dashboard uses the same order).
+EMOTION_ORDER = ("angry", "disgust", "fear", "happy", "sad", "surprise", "neutral")
+
+
+def processing_crop(h: int, w: int, pw: int, ph: int) -> tuple[int, int, int, int]:
+    """Central crop (x0, y0, crop_w, crop_h) of an h x w frame with the dashboard's pw:ph ratio."""
     target_ratio = pw / float(ph)
-    cur_ratio = w / float(h)
-    if cur_ratio > target_ratio:
-        new_w = max(1, int(round(h * target_ratio)))
-        x0 = (w - new_w) // 2
-        crop = frame[:, x0 : x0 + new_w]
-    else:
-        new_h = max(1, int(round(w / target_ratio)))
-        y0 = (h - new_h) // 2
-        crop = frame[y0 : y0 + new_h, :]
+    if w / float(h) > target_ratio:
+        crop_w = max(1, int(round(h * target_ratio)))
+        return (w - crop_w) // 2, 0, crop_w, h
+    crop_h = max(1, int(round(w / target_ratio)))
+    return 0, (h - crop_h) // 2, w, crop_h
+
+
+def face_box_for_processing(region: dict | None, frame_shape, scale: float, pw: int, ph: int):
+    """Face box -> (x, y, w, h) as 0..1 fractions of the image the dashboard shows (cropped + mirrored)."""
+    if not region:
+        return None
+    h, w = frame_shape[:2]
+    x0, y0, crop_w, crop_h = processing_crop(h, w, pw, ph)
+    # region is in the resized frame used by DeepFace: go back to the original pixels
+    rx, ry = region["x"] / scale, region["y"] / scale
+    rw, rh = region["w"] / scale, region["h"] / scale
+    nx, ny = (rx - x0) / crop_w, (ry - y0) / crop_h
+    nw, nh = rw / crop_w, rh / crop_h
+    nx = 1.0 - (nx + nw)  # the dashboard image is mirrored
+    if nw <= 0 or nh <= 0:
+        return None
+    return (
+        float(np.clip(nx, 0.0, 1.0)),
+        float(np.clip(ny, 0.0, 1.0)),
+        float(np.clip(nw, 0.0, 1.0)),
+        float(np.clip(nh, 0.0, 1.0)),
+    )
+
+
+def send_detection(client: SimpleUDPClient, sample: dict | None, frame_shape, pw: int, ph: int) -> None:
+    """Send the result of ONE analysis to Processing: face box + the 7 emotion scores (0..1)."""
+    if sample is None:
+        client.send_message("/cam/noface", 0)
+        return
+    emotions = sample["emotion"]
+    client.send_message("/cam/emotions", [float(emotions.get(k, 0.0)) / 100.0 for k in EMOTION_ORDER])
+    box = face_box_for_processing(sample.get("region"), frame_shape, sample.get("scale", 1.0), pw, ph)
+    if box is not None:
+        conf = sample.get("confidence", 0.0)
+        conf = conf / 100.0 if conf > 1.0 else conf
+        client.send_message("/cam/face", list(box) + [float(conf)])
+
+
+def encode_processing_frame(frame: np.ndarray, pw: int = 128, ph: int = 104) -> bytes:
+    """Center-crop, mirror, resize to pw x ph grayscale bytes for the Processing dashboard."""
+    h, w = frame.shape[:2]
+    x0, y0, crop_w, crop_h = processing_crop(h, w, pw, ph)
+    crop = frame[y0 : y0 + crop_h, x0 : x0 + crop_w]
 
     small = cv2.resize(crop, (pw, ph), interpolation=cv2.INTER_AREA)
     mirrored = cv2.flip(small, 1)
@@ -670,6 +720,8 @@ def main() -> int:
     parser.add_argument("--processing-host", type=str, default="127.0.0.1", help="Processing OSC host for /cam/frame (default: 127.0.0.1).")
     parser.add_argument("--processing-port", type=int, default=12000, help="Processing OSC port for /cam/frame (default: 12000; 0 to disable).")
     parser.add_argument("--cam-fps", type=float, default=15.0, help="Camera frame rate sent to Processing via OSC (default: 15.0).")
+    parser.add_argument("--cam-width", type=int, default=128, help="Width of the grayscale image sent to Processing (default: 128).")
+    parser.add_argument("--cam-height", type=int, default=104, help="Height of the grayscale image sent to Processing (default: 104).")
     parser.add_argument("--preview", action="store_true", help="Also open the OpenCV preview window (off by default: camera is shown in Processing).")
     parser.add_argument("--no-midi", action="store_true", help="Do not open any MIDI port (camera + mood are still sent to Processing).")
     args = parser.parse_args()
@@ -733,7 +785,7 @@ def main() -> int:
 
     print(f" Static OSC : {'ENABLED' if args.send_static_eeg else 'DISABLED (MIDI only)'}", flush=True)
     if proc_osc is not None:
-        print(f" Processing : streaming 83x68 cam -> {args.processing_host}:{args.processing_port} (/cam/frame @ {args.cam_fps:g} FPS)", flush=True)
+        print(f" Processing : streaming {args.cam_width}x{args.cam_height} cam -> {args.processing_host}:{args.processing_port} (/cam/frame @ {args.cam_fps:g} FPS)", flush=True)
     print(f" OpenCV win : {'ON (--preview)' if show_preview else 'OFF (camera displayed in Processing)'}", flush=True)
     print(f" Window     : {args.window_size} captures @ every {args.capture_interval:.1f}s", flush=True)
     print(" Controls   : Ctrl+C to stop" + (" (or 'q'/Esc in preview, 'r' to replay)" if show_preview else ""), flush=True)
@@ -771,6 +823,18 @@ def main() -> int:
             sample = analyze_frame_bgr(frame_copy, detector_backend=args.detector)
             if sample is not None:
                 window_samples.append(sample)
+
+            # live detection data for the dashboard (every analysis, not only every window)
+            if proc_osc is not None:
+                try:
+                    send_detection(proc_osc, sample, frame_copy.shape, args.cam_width, args.cam_height)
+                    proc_osc.send_message(
+                        "/cam/window", [window_calls, args.window_size, len(window_samples)]
+                    )
+                except Exception:
+                    pass
+
+            if sample is not None:
                 frame_mood = max(sample["emotion"], key=sample["emotion"].get)
                 frame_conf = sample["emotion"][frame_mood]
                 frame_msg = f"Frame mood: {frame_mood.upper()} ({frame_conf:.0f}%)"
@@ -849,7 +913,12 @@ def main() -> int:
             if proc_osc is not None and (now - last_proc_send) >= cam_period:
                 last_proc_send = now
                 try:
-                    proc_osc.send_message("/cam/frame", encode_processing_frame(frame))
+                    # width, height, pixels: the dashboard adapts to any size
+                    proc_osc.send_message(
+                        "/cam/frame",
+                        [args.cam_width, args.cam_height,
+                         encode_processing_frame(frame, args.cam_width, args.cam_height)],
+                    )
                 except Exception:
                     pass
 
