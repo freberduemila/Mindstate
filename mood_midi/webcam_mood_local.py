@@ -20,7 +20,9 @@ Run:
 """
 
 import argparse
+import ctypes
 import math
+import os
 import random
 import sys
 import threading
@@ -516,8 +518,8 @@ class MIDIStreamerThread:
                         if rem <= 0:
                             break
                         if fade_out_start is not None:
-                            rem = min(rem, max(0.005, (fade_out_start + fade_out_dur) - time.perf_counter()))
-                        self._wake.wait(timeout=min(rem, 0.02))
+                            rem = min(rem, max(0.002, (fade_out_start + fade_out_dur) - time.perf_counter()))
+                        self._wake.wait(timeout=min(rem, 0.005))
 
                     if hard_stop or fade_done:
                         break
@@ -791,11 +793,28 @@ def main() -> int:
     print(" Controls   : Ctrl+C to stop" + (" (or 'q'/Esc in preview, 'r' to replay)" if show_preview else ""), flush=True)
     print("=" * 72, flush=True)
 
-    cap = cv2.VideoCapture(args.camera)
+    # Enable 1 ms Windows multimedia timer so MIDI note scheduling doesn't stutter on 15.6 ms ticks
+    winmm = None
+    if os.name == "nt":
+        try:
+            winmm = ctypes.WinDLL("winmm")
+            winmm.timeBeginPeriod(1)
+        except Exception:
+            winmm = None
+
+    cap = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW) if os.name == "nt" else cv2.VideoCapture(args.camera)
+    if not cap.isOpened():
+        cap = cv2.VideoCapture(args.camera)
     if not cap.isOpened():
         print(f"[ERROR] Could not open webcam index {args.camera}.", flush=True)
+        if winmm is not None:
+            try:
+                winmm.timeEndPeriod(1)
+            except Exception:
+                pass
         player.shutdown()
         return 1
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
     stop_worker = threading.Event()
 
@@ -865,15 +884,23 @@ def main() -> int:
                     changed = False
                     with state_lock:
                         prev_mood = hud["current_mood"]
-                    if expression in MOOD_ORDER and expression != prev_mood:
+
+                    if expression == "neutral":
+                        # Neutral holds the previous active mood (no need to keep holding an expression)
+                        active_mood = prev_mood
+                    elif expression in MOOD_ORDER and expression != prev_mood:
                         with state_lock:
                             hud["current_mood"] = expression
                         player.play_mood(expression)
+                        active_mood = expression
                         changed = True
+                    else:
+                        active_mood = prev_mood
 
                     if proc_osc is not None:
                         try:
-                            proc_osc.send_message("/cam/mood", expression.upper())
+                            osc_label = active_mood.upper() if active_mood else "NEUTRAL"
+                            proc_osc.send_message("/cam/mood", osc_label)
                         except Exception:
                             pass
 
@@ -883,10 +910,14 @@ def main() -> int:
                         if label in avg_emotion
                     )
 
-                    status_line = (
-                        f"SELECTED MOOD: {expression.upper()} "
-                        f"({'NEW -> ' + expression + '.mid' if changed else 'unchanged'})"
-                    )
+                    if expression == "neutral":
+                        if active_mood:
+                            status_line = f"DETECTED: NEUTRAL (holding active mood: {active_mood.upper()})"
+                        else:
+                            status_line = "SELECTED MOOD: NEUTRAL (waiting for first mood — no MIDI)"
+                    else:
+                        tag = f"NEW -> {expression}.mid" if changed else "unchanged"
+                        status_line = f"SELECTED MOOD: {expression.upper()} ({tag})"
                     detail_line = f"{emotion_text} | Faces: {len(window_samples)}/{args.window_size}"
                     with state_lock:
                         hud["status"] = status_line
@@ -956,6 +987,11 @@ def main() -> int:
             except cv2.error:
                 pass
         player.shutdown()
+        if winmm is not None:
+            try:
+                winmm.timeEndPeriod(1)
+            except Exception:
+                pass
 
     return 0
 

@@ -42,7 +42,7 @@ set "ARTIFACTS_FLAG=--inject-artifacts"
 set "OFFLINE_FLAG="
 set "RUN_MONITOR=0"
 set "RUN_SC=1"
-set "RUN_PROCESSING=1"
+set "RUN_PROCESSING=1" 
 set "RUN_CAMERA=1"
 set "DRY_RUN=0"
 

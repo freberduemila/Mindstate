@@ -11,7 +11,7 @@ Original file is located at
 Pipeline per mood: **choose instruments → sample several candidates from MMT → keep the one that best fits the mood (major/minor, density, register) → transpose to a mood-appropriate key → set tempo and dynamics → add a randomised drum line.**
 
 Things to know before you run it:
-- **Weights are a manual download.** The authors host them on SharePoint (link in the [MMT README](https://github.com/salu133445/mmt#pretrained-models)). Download the pretrained-models folder, upload it to Google Drive, and point `MODEL_ROOT` below at it.
+- **Weights are a manual downloadk.** The authors host them on SharePoint (link in the [MMT README](https://github.com/salu133445/mmt#pretrained-models)). Download the pretrained-models folder, upload it to Google Drive, and point `MODEL_ROOT` below at it.
 - **MMT can't generate drums** (its vocabulary has no drum kit), so drums are rule-based, with several randomised variants per mood.
 - **MMT outputs no velocities or tempo**, so those come from the mood profile.
 - Use a **GPU runtime** (Runtime → Change runtime type → T4). Sampling is slow; pre-generate a bank of songs rather than generating live.
