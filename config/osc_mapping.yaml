@@ -14,7 +14,7 @@ targets:
 
 smoothing:
   ema_alpha_fast: 0.25   # For DSP bands (10 Hz)
-  ema_alpha_slow: 0.15   # For REVE states (4 Hz)
+  ema_alpha_slow: 0.40   # For REVE states (1 Hz)
 
 addresses:
   quality: "/eeg/status/quality"

@@ -16,6 +16,7 @@ class Webcam {
   final int PW = 83, PH = 68;                 // risoluzione "bassa" della webcam filtrata
   PGraphics piccola;                          // la camera rimpicciolita (creata al primo uso)
   PGraphics schermo;                          // immagine finale, grande quanto la finestra
+  int ultimoFrameMs = -1;                     // evita di ridisegnare i 102k pixel se il frame non è cambiato
   PGraphics rumore = createGraphics(110, 90); // per il feed simulato
   boolean mostraMesh = false;                 // tasto M
 
@@ -58,7 +59,13 @@ class Webcam {
 
   void disegnaCamera(float x, float y, float w, float h, Stato s, byte[] frame) {
     int W = (int) w, H = (int) h;
+    boolean needRedraw = (schermo == null || schermo.width != W || schermo.height != H || camLastMs != ultimoFrameMs);
     if (schermo == null || schermo.width != W || schermo.height != H) schermo = createGraphics(W, H);
+    if (!needRedraw) {
+      image(schermo, x, y);
+      return;
+    }
+    ultimoFrameMs = camLastMs;
 
     // colore dei fosfori: verde, con un po' del colore del mood
     color fosforo = lerpColor(color(90, 255, 140), s.colore, 0.3);

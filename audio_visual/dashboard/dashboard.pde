@@ -64,7 +64,7 @@ float[] L_OSCILLO  = {788, 716, 796, 168};
 void setup() {
   fullScreen(P2D);           // per averla in finestra: size(1600, 900, P2D);
   smooth(4);
-  frameRate(60);
+  frameRate(30);             // 30 FPS: fluido e lascia molta più CPU libera a SuperCollider
   S  = min(width / DW, height / DH);   // quanto ingrandire per riempire lo schermo
   OX = (width - DW * S) / 2;           // se lo schermo non e' 16:9, centro la tela
   OY = (height - DH * S) / 2;

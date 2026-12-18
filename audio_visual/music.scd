@@ -1,4 +1,9 @@
 (
+// Buffer audio e memoria real-time maggiorati per evitare click/dropout su Windows
+s.options.memSize = 65536;
+s.options.hardwareBufferSize = 1024;
+s.options.numWireBufs = 128;
+
 s.waitForBoot({
 
 	// =========================================================================
@@ -63,10 +68,10 @@ s.waitForBoot({
 		var alpha   = In.kr(alphaBus, 1).lag(0.6);
 		var gamma   = In.kr(gammaBus, 1).lag(0.6);
 
-		// ADSR dinamico: Attack più lento se calmo, Release più lungo se Valence alta
-		var atk = LinLin.kr(arousal, 0, 1, 1.4, 0.25);
-		var rel = LinLin.kr(valence, 0, 1, 1.2, 3.2);
-		var env = EnvGen.kr(Env.adsr(atk, 0.8, 0.8, rel), gate, doneAction: 2);
+		// ADSR dinamico: Attack più lento se calmo, Release controllato per evitare accumulo voci
+		var atk = LinLin.kr(arousal, 0, 1, 0.9, 0.18);
+		var rel = LinLin.kr(valence, 0, 1, 0.8, 1.8);
+		var env = EnvGen.kr(Env.adsr(atk, 0.6, 0.75, rel), gate, doneAction: 2);
 
 		// Texture musicale controllata da TBR (morphing tra triangolare morbida e saw ricca)
 		var detune = [0.996, 1.0, 1.004];
@@ -158,11 +163,13 @@ s.waitForBoot({
 		var arousal = In.kr(arousalBus, 1).lag(0.9);
 		var beta    = In.kr(betaBus, 1).lag(0.9);
 
-		// Delay direttamente proporzionale ad Arousal
-		var delayTime = LinLin.kr(arousal, 0, 1, 0.42, 0.16);
-		var delayFb   = LinLin.kr(arousal, 0, 1, 0.15, 0.55);
-		var delayWet  = LinLin.kr(arousal, 0, 1, 0.05, 0.38);
-		var delayed   = CombC.ar(dry, 1.0, delayTime, delayFb * 2.5);
+		// Delay stereo pulito: tempi fissi (niente pitch-warble/glitch) con feedback e mix guidati da Arousal
+		var delayFb   = LinLin.kr(arousal, 0, 1, 0.15, 0.50);
+		var delayWet  = LinLin.kr(arousal, 0, 1, 0.05, 0.34);
+		var delayed   = [
+			CombC.ar(dry[0], 0.6, 0.28, delayFb * 2.2),
+			CombC.ar(dry[1], 0.6, 0.42, delayFb * 2.2)
+		];
 		var postDelay = dry + (delayed * delayWet);
 
 		// Riverbero aumenta con l'aumentare della Valence
@@ -219,8 +226,26 @@ s.waitForBoot({
 	MIDIClient.init;
 	MIDIIn.connectAll;
 
-	// Tabelle voci polifoniche per chiudere correttamente le note su noteOff
+	// Tabelle voci polifoniche con limite massimo per canale (evita sovraccarico CPU/clipping su MIDI densi)
 	~voices = Array.fill(16, { IdentityDictionary.new });
+	~voiceOrder = Array.fill(16, { List.new });
+	~voiceLimits = IdentityDictionary[0 -> 2, 1 -> 8, 2 -> 6];
+	~lastPercTime = 0.0;
+
+	~registerVoice = { |chan, num, synth|
+		var limit = ~voiceLimits[chan] ? 6;
+		var order = ~voiceOrder[chan];
+		order.remove(num);
+		order.add(num);
+		~voices[chan][num] = synth;
+		while { order.size > limit } {
+			var oldest = order.removeAt(0);
+			if (~voices[chan][oldest].notNil) {
+				~voices[chan][oldest].set(\gate, 0);
+				~voices[chan][oldest] = nil;
+			};
+		};
+	};
 
 	// Helper: ferma il sequencer di test appena arriva una nota MIDI per evitare sovrapposizioni
 	~stopTestLoop = {
@@ -234,7 +259,7 @@ s.waitForBoot({
 	};
 
 	MIDIdef.noteOn(\mmtNoteOn, { |vel, num, chan, src|
-		var amp = (vel / 127.0).linlin(0, 1, 0.1, 0.85);
+		var amp = (vel / 127.0).linlin(0, 1, 0.08, 0.55);
 		var synth;
 		if (~testLoop.notNil) { ~stopTestLoop.value; };
 
@@ -252,12 +277,12 @@ s.waitForBoot({
 				\thetaBus,   ~ctrlBus[\theta],
 				\valenceBus, ~ctrlBus[\valence]
 			]);
-			~voices[chan][num] = synth;
+			~registerVoice.value(0, num, synth);
 		}
 		// Canale 1: Pad Accordi
 		{ chan == 1 } {
 			synth = Synth(\neuroPad, [
-				\out, ~fxBus, \freq, num.midicps, \amp, amp,
+				\out, ~fxBus, \freq, num.midicps, \amp, amp * 0.75,
 				\arousalBus, ~ctrlBus[\arousal],
 				\valenceBus, ~ctrlBus[\valence],
 				\focusBus,   ~ctrlBus[\focus],
@@ -266,35 +291,46 @@ s.waitForBoot({
 				\alphaBus,   ~ctrlBus[\alpha],
 				\gammaBus,   ~ctrlBus[\gamma]
 			]);
-			~voices[chan][num] = synth;
+			~registerVoice.value(1, num, synth);
 		}
-		// Canale 9: Percussioni cinesi e legnetti
+		// Canale 9: Percussioni cinesi e legnetti (throttle 45ms per evitare raffiche CPU)
 		{ chan == 9 } {
-			Synth(\neuroChinesePerc, [
-				\out, ~fxBus, \midiNote, num, \amp, amp,
-				\valenceBus, ~ctrlBus[\valence],
-				\arousalBus, ~ctrlBus[\arousal],
-				\focusBus,   ~ctrlBus[\focus]
-			]);
+			var now = Main.elapsedTime;
+			if ((now - ~lastPercTime) >= 0.045) {
+				~lastPercTime = now;
+				Synth(\neuroChinesePerc, [
+					\out, ~fxBus, \midiNote, num, \amp, amp * 0.85,
+					\valenceBus, ~ctrlBus[\valence],
+					\arousalBus, ~ctrlBus[\arousal],
+					\focusBus,   ~ctrlBus[\focus]
+				]);
+			};
 		}
 		// Canale 2 (e altri canali melodici): Lead Melodia
 		{
 			synth = Synth(\neuroLead, [
-				\out, ~fxBus, \freq, num.midicps, \amp, amp,
+				\out, ~fxBus, \freq, num.midicps, \amp, amp * 0.85,
 				\focusBus,   ~ctrlBus[\focus],
 				\valenceBus, ~ctrlBus[\valence],
 				\arousalBus, ~ctrlBus[\arousal],
 				\thetaBus,   ~ctrlBus[\theta],
 				\betaBus,    ~ctrlBus[\beta]
 			]);
-			~voices[chan][num] = synth;
+			~registerVoice.value(chan, num, synth);
 		};
 	});
 
 	MIDIdef.noteOff(\mmtNoteOff, { |vel, num, chan, src|
-		if(~voices[chan][num].notNil) {
+		var targetChan = if ((chan != 9) and: { num < 45 }) { 0 } { chan };
+		if(~voices[targetChan][num].notNil) {
+			~voices[targetChan][num].set(\gate, 0);
+			~voices[targetChan][num] = nil;
+			~voiceOrder[targetChan].remove(num);
+		};
+		if((targetChan != chan) and: { ~voices[chan][num].notNil }) {
 			~voices[chan][num].set(\gate, 0);
 			~voices[chan][num] = nil;
+			~voiceOrder[chan].remove(num);
 		};
 	});
 
