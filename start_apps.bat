@@ -359,10 +359,18 @@ if "%RUN_MONITOR%"=="1" (
 )
 
 REM --- 6. Webcam Mood -> MIDI Controller ---
+REM (every window is opened with "cmd /k": if an app crashes, its window stays open with the error)
 if "%RUN_CAMERA%"=="1" (
     if exist "%ROOT_DIR%\mood_midi\webcam_mood_local.py" (
-        echo [6/6] Starting Webcam Mood MIDI Controller ^(mood_midi\webcam_mood_local.py^)...
-        call :launch "[MindstateApp] Webcam Mood" "%ROOT_DIR%" CMD_CAMERA
+        REM check that the webcam libraries are installed (without importing them: tensorflow is slow)
+        "%VENV_PY%" -c "import importlib.util as u, sys; sys.exit(0 if all(u.find_spec(m) for m in ('cv2', 'deepface', 'tensorflow')) else 1)" >nul 2>&1
+        if errorlevel 1 (
+            echo [WARN] Webcam Mood skipped: opencv-python / deepface / tensorflow are not installed in .venv.
+            echo        Run:  .venv\Scripts\python.exe -m pip install -r requirements.txt
+        ) else (
+            echo [6/6] Starting Webcam Mood MIDI Controller ^(mood_midi\webcam_mood_local.py^)...
+            call :launch "[MindstateApp] Webcam Mood" "%ROOT_DIR%" CMD_CAMERA
+        )
     ) else (
         echo [WARN] Webcam Mood script not found: %ROOT_DIR%\mood_midi\webcam_mood_local.py
     )
@@ -408,7 +416,7 @@ exit /b 0
 set "_TITLE=%~1"
 set "_WORKDIR=%~2"
 set "_CMD=!%~3!"
-for /f %%P in ('powershell -NoProfile -Command "$p = Start-Process -FilePath cmd.exe -WorkingDirectory $env:_WORKDIR -ArgumentList '/c', ('title ' + $env:_TITLE + ' ' + [char]38 + ' ' + $env:_CMD) -PassThru; $p.Id"') do (
+for /f %%P in ('powershell -NoProfile -Command "$p = Start-Process -FilePath cmd.exe -WorkingDirectory $env:_WORKDIR -ArgumentList '/k', ('title ' + $env:_TITLE + ' ' + [char]38 + ' ' + $env:_CMD) -PassThru; $p.Id"') do (
     >>"%PID_FILE%" echo %%P
 )
 exit /b 0

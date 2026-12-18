@@ -369,8 +369,14 @@ fi
 # --- 6. Webcam Mood -> MIDI Controller ---
 if [ "$RUN_CAMERA" = "1" ]; then
     if [ -f "$ROOT_DIR/mood_midi/webcam_mood_local.py" ]; then
-        echo "[6/6] Starting Webcam Mood controller (mood_midi/webcam_mood_local.py)..."
-        launch webcam_mood "$ROOT_DIR" "${CMD_CAMERA[@]}"
+        # check that the webcam libraries are installed (without importing them: tensorflow is slow)
+        if ! "$VENV_PY" -c "import importlib.util as u, sys; sys.exit(0 if all(u.find_spec(m) for m in ('cv2', 'deepface', 'tensorflow')) else 1)" >/dev/null 2>&1; then
+            echo "[WARN] Webcam Mood skipped: opencv-python / deepface / tensorflow are not installed in .venv."
+            echo "       Run:  .venv/bin/python -m pip install -r requirements.txt"
+        else
+            echo "[6/6] Starting Webcam Mood controller (mood_midi/webcam_mood_local.py)..."
+            launch webcam_mood "$ROOT_DIR" "${CMD_CAMERA[@]}"
+        fi
     else
         echo "[WARN] Webcam Mood script not found: $ROOT_DIR/mood_midi/webcam_mood_local.py"
     fi
